@@ -31,3 +31,11 @@ dist-ssr
 # Supabase temp
 supabase/.temp/
 .live/
+
+# Firebase
+.env.firebase
+firebase-key.json
+supabase-export-*.json
+
+# Migration
+.migration-lock

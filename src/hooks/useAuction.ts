@@ -185,7 +185,7 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
       // 1. Fetch auction state for this tournament
       const { data: stateData, error: stateError } = await supabase
         .from('auction_state')
-        .select('*')
+        .select('id,tournament_id,current_player_id,current_bid,highest_bidder_team_id,status,timer_ends_at,updated_at')
         .eq('tournament_id', tournamentId)
         .maybeSingle();
 
@@ -377,7 +377,7 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
       console.log('📋 Fetching teams for tournament:', tournamentId);
       const { data: teamsData, error: teamsError } = await supabase
         .from('teams')
-        .select('*')
+        .select('id,name,group,logo,primary_color,owner_name,owner_email,owner_user_id,initial_purse,remaining_purse,max_squad_size,tournament_id')
         .eq('tournament_id', tournamentId)
         .order('name');
 
@@ -507,9 +507,10 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
       try {
         const { data: bidsData } = await supabase
           .from('auction_bids')
-          .select('*')
+          .select('id,player_id,team_id,bid_amount,created_at,tournament_id')
           .eq('tournament_id', tournamentId)
-          .order('created_at', { ascending: false });
+          .order('created_at', { ascending: false })
+          .limit(1000);
 
         if (bidsData && bidsData.length > 0) {
           const loadedHistory: AuctionSaleLog[] = bidsData.map((b) => {

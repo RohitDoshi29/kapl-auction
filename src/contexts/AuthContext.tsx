@@ -936,8 +936,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       try {
         await supabase
           .from('user_roles')
-          .insert({ user_id: supaUser.id, role: roleToAssign as any })
-          .select();
+          .insert({ user_id: supaUser.id, role: roleToAssign as any });
       } catch (e) {
         console.warn('Could not assign role directly:', e);
       }

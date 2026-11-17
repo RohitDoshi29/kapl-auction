@@ -37,7 +37,7 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
       try {
         const { data, error } = await supabase
           .from('tournaments')
-          .select('*')
+          .select('id,name,category')
           .order('category');
 
         if (error) {

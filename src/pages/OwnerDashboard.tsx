@@ -91,7 +91,7 @@ export default function OwnerDashboard() {
       // Fetch all teams for this tournament
       const { data: allTeamsData, error: allTeamsError } = await supabase
         .from('teams')
-        .select('*')
+        .select('id,name,group,logo,primary_color,owner_name,owner_email,owner_user_id,initial_purse,remaining_purse,max_squad_size,tournament_id')
         .eq('tournament_id', activeTournamentId);
 
       setAvailableTeams(allTeamsData || []);
