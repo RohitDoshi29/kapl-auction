@@ -1,6 +1,5 @@
 import admin from 'firebase-admin';
 import fs from 'fs';
-import path from 'path';
 
 // Parse command line args
 const args = process.argv.slice(2);
@@ -16,15 +15,22 @@ if (!fs.existsSync(inputFile)) {
   process.exit(1);
 }
 
-// Initialize Firebase Admin
+// Initialize Firebase Admin with service account
 try {
-  const serviceAccount = JSON.parse(fs.readFileSync('.env.firebase', 'utf-8'));
+  const serviceAccountPath = '.env.firebase';
+  if (!fs.existsSync(serviceAccountPath)) {
+    throw new Error('Service account file not found');
+  }
+
+  const serviceAccount = JSON.parse(fs.readFileSync(serviceAccountPath, 'utf-8'));
   admin.initializeApp({
     credential: admin.credential.cert(serviceAccount),
+    projectId: serviceAccount.project_id,
   });
+
+  console.log('✅ Firebase initialized\n');
 } catch (err) {
-  console.error('❌ Firebase initialization failed. Make sure .env.firebase exists.');
-  console.error('   Instructions in FIREBASE-MIGRATION.md');
+  console.error('❌ Firebase initialization failed:', err.message);
   process.exit(1);
 }
 
@@ -35,23 +41,18 @@ async function migrateData() {
     console.log('📥 Loading export data...');
     const data = JSON.parse(fs.readFileSync(inputFile, 'utf-8'));
 
-    console.log('\n🔥 Starting Firebase migration...\n');
+    console.log('🔥 Starting Firebase migration...\n');
 
-    // Batch operations for efficiency
-    let batch = db.batch();
     let writeCount = 0;
     const BATCH_SIZE = 500;
+    let batch = db.batch();
 
     // 1. Migrate tournaments
     if (data.tournaments?.length) {
       console.log(`🏆 Migrating ${data.tournaments.length} tournaments...`);
       for (const tournament of data.tournaments) {
         const ref = db.collection('tournaments').doc(tournament.id);
-        batch.set(ref, {
-          ...tournament,
-          _migrated: true,
-          _migratedAt: admin.firestore.FieldValue.serverTimestamp(),
-        });
+        batch.set(ref, { ...tournament, _migrated: true, _migratedAt: new Date() });
         writeCount++;
         if (writeCount % BATCH_SIZE === 0) {
           await batch.commit();
@@ -65,11 +66,7 @@ async function migrateData() {
       console.log(`🏟️  Migrating ${data.teams.length} teams...`);
       for (const team of data.teams) {
         const ref = db.collection('teams').doc(team.id);
-        batch.set(ref, {
-          ...team,
-          _migrated: true,
-          _migratedAt: admin.firestore.FieldValue.serverTimestamp(),
-        });
+        batch.set(ref, { ...team, _migrated: true, _migratedAt: new Date() });
         writeCount++;
         if (writeCount % BATCH_SIZE === 0) {
           await batch.commit();
@@ -83,11 +80,7 @@ async function migrateData() {
       console.log(`🏏 Migrating ${data.players.length} players...`);
       for (const player of data.players) {
         const ref = db.collection('players').doc(player.id);
-        batch.set(ref, {
-          ...player,
-          _migrated: true,
-          _migratedAt: admin.firestore.FieldValue.serverTimestamp(),
-        });
+        batch.set(ref, { ...player, _migrated: true, _migratedAt: new Date() });
         writeCount++;
         if (writeCount % BATCH_SIZE === 0) {
           await batch.commit();
@@ -101,11 +94,7 @@ async function migrateData() {
       console.log(`🎯 Migrating ${data.auctionState.length} auction states...`);
       for (const state of data.auctionState) {
         const ref = db.collection('auction_state').doc(state.tournament_id);
-        batch.set(ref, {
-          ...state,
-          _migrated: true,
-          _migratedAt: admin.firestore.FieldValue.serverTimestamp(),
-        });
+        batch.set(ref, { ...state, _migrated: true, _migratedAt: new Date() });
         writeCount++;
         if (writeCount % BATCH_SIZE === 0) {
           await batch.commit();
@@ -119,11 +108,7 @@ async function migrateData() {
       console.log(`💰 Migrating ${data.auctionBids.length} auction bids...`);
       for (const bid of data.auctionBids) {
         const ref = db.collection('auction_bids').doc(bid.id);
-        batch.set(ref, {
-          ...bid,
-          _migrated: true,
-          _migratedAt: admin.firestore.FieldValue.serverTimestamp(),
-        });
+        batch.set(ref, { ...bid, _migrated: true, _migratedAt: new Date() });
         writeCount++;
         if (writeCount % BATCH_SIZE === 0) {
           await batch.commit();
@@ -146,23 +131,24 @@ async function migrateData() {
       }
     }
 
-    // Final batch commit
+    // Final commit
     if (writeCount % BATCH_SIZE !== 0) {
       await batch.commit();
     }
 
-    console.log(`\n✅ Migration complete!`);
-    console.log(`📊 Total records migrated: ${writeCount}`);
-    console.log('\n📋 Next steps:');
-    console.log('1. Update AuthContext.tsx to use Firebase Auth');
-    console.log('2. Update database queries to use Firebase Firestore');
-    console.log('3. Test thoroughly before deploying to production');
+    console.log(`\n✅ Migration Complete!`);
+    console.log(`📊 Total records: ${writeCount}`);
+    console.log(`\n✨ Data successfully migrated to Firebase!`);
 
   } catch (error) {
     console.error('❌ Migration failed:', error.message);
     process.exit(1);
   } finally {
-    await admin.app().delete();
+    try {
+      await admin.app().delete();
+    } catch (e) {
+      // ignore
+    }
   }
 }
 
