@@ -3,7 +3,8 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '@/contexts/AuthContext';
 import { useTournament } from '@/contexts/TournamentContext';
 import { useAuction } from '@/hooks/useAuction';
-import { supabase } from '@/integrations/supabase/client';
+import { firestore } from '@/integrations/firebase/client';
+import { collection, query, where, getDocs } from 'firebase/firestore';
 import { Header } from '@/components/cricket/Header';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -88,11 +89,11 @@ export default function OwnerDashboard() {
       setIsLoading(true);
       const cleanEmail = user.email.toLowerCase().trim();
 
-      // Fetch all teams for this tournament
-      const { data: allTeamsData, error: allTeamsError } = await supabase
-        .from('teams')
-        .select('id,name,group,logo,primary_color,owner_name,owner_email,owner_user_id,initial_purse,remaining_purse,max_squad_size,tournament_id')
-        .eq('tournament_id', activeTournamentId);
+      // Fetch all teams from Firebase
+      const teamsRef = collection(firestore, 'teams');
+      const teamsQuery = query(teamsRef, where('tournament_id', '==', activeTournamentId));
+      const teamsSnapshot = await getDocs(teamsQuery);
+      const allTeamsData = teamsSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
 
       setAvailableTeams(allTeamsData || []);
 
