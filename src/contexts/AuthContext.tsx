@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import { supabase } from '@/integrations/supabase/client';
-import { User, Session } from '@supabase/supabase-js';
+import { auth, firestore } from '@/integrations/firebase/client';
+import { User as FirebaseUser, onAuthStateChanged, signOut as firebaseSignOut } from 'firebase/auth';
+import { doc, getDoc, collection, query, where, getDocs, setDoc, updateDoc } from 'firebase/firestore';
 import { PlayerRecord, PlayerRole } from '@/lib/cricketTypes';
 import { getTournamentPlayerId } from '@/lib/utils';
 import { saveToPlayerVault } from '@/lib/exportRegistrations';

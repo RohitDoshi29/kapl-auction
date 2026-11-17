@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import { supabase } from '@/integrations/supabase/client';
+import { firestore } from '@/integrations/firebase/client';
+import { collection, query, orderBy, getDocs, onSnapshot } from 'firebase/firestore';
 import { Tournament, DEFAULT_TOURNAMENTS } from '@/lib/cricketTypes';
 
 interface TournamentContextType {
@@ -31,47 +32,33 @@ export function TournamentProvider({ children }: { children: React.ReactNode }) 
   });
   const [isLoading, setIsLoading] = useState(false);
 
-  // Load tournaments from database
+  // Load tournaments from Firebase
   useEffect(() => {
-    const fetchTournaments = async () => {
-      try {
-        const { data, error } = await supabase
-          .from('tournaments')
-          .select('id,name,category')
-          .order('category');
+    const q = query(collection(firestore, 'tournaments'), orderBy('category'));
 
-        if (error) {
-          console.warn('Error fetching tournaments, using defaults:', error);
+    const unsubscribe = onSnapshot(
+      q,
+      (snapshot) => {
+        try {
+          const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Tournament));
+          if (data.length > 0) {
+            setTournaments(data);
+          }
+        } catch (err) {
+          console.warn('Error loading tournaments:', err);
           setTournaments(DEFAULT_TOURNAMENTS);
-        } else if (data && data.length > 0) {
-          setTournaments(data as unknown as Tournament[]);
+        } finally {
+          setIsLoading(false);
         }
-      } catch (err) {
-        console.warn('Network error loading tournaments, using defaults:', err);
-      } finally {
+      },
+      (err) => {
+        console.warn('Error listening to tournaments:', err);
+        setTournaments(DEFAULT_TOURNAMENTS);
         setIsLoading(false);
       }
-    };
+    );
 
-    fetchTournaments();
-
-    // Subscribe to changes in tournaments table
-    const channel = supabase
-      .channel('tournaments_sync')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'tournaments' }, (payload) => {
-        if (payload.eventType === 'UPDATE') {
-          const updated = payload.new as unknown as Tournament;
-          setTournaments(prev => prev.map(t => t.id === updated.id ? updated : t));
-        } else if (payload.eventType === 'INSERT') {
-          const inserted = payload.new as unknown as Tournament;
-          setTournaments(prev => [...prev.filter(t => t.id !== inserted.id), inserted]);
-        }
-      })
-      .subscribe();
-
-    return () => {
-      supabase.removeChannel(channel);
-    };
+    return () => unsubscribe();
   }, []);
 
   const setActiveTournamentId = useCallback((id: string) => {

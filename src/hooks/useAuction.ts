@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { supabase } from '@/integrations/supabase/client';
+import { firestore, auth } from '@/integrations/firebase/client';
+import { collection, query, where, getDocs, onSnapshot, doc, getDoc, setDoc, updateDoc, addDoc } from 'firebase/firestore';
 import { PlayerRecord, Team, AuctionState, BidHistoryEntry, PlayerRole, DEFAULT_TEAMS, DEFAULT_WOMENS_TEAMS } from '@/lib/cricketTypes';
 import { formatPlayerRole } from '@/lib/utils';
 import { useAuth, isValidUuid, syncPlayerToAuctionAndTournament } from '@/contexts/AuthContext';
@@ -182,47 +183,42 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
     try {
       console.log('🎯 fetchData called for tournament:', tournamentId);
       setIsLoading(true);
-      // 1. Fetch auction state for this tournament
-      const { data: stateData, error: stateError } = await supabase
-        .from('auction_state')
-        .select('id,tournament_id,current_player_id,current_bid,highest_bidder_team_id,status,timer_ends_at,updated_at')
-        .eq('tournament_id', tournamentId)
-        .maybeSingle();
 
-      if (stateError) throw stateError;
+      // 1. Fetch auction state from Firebase
+      const stateDocRef = doc(firestore, 'auction_state', tournamentId);
+      const stateDocSnap = await getDoc(stateDocRef);
 
       let activePlayerId: string | null = null;
-
-      if (stateData) {
+      if (stateDocSnap.exists()) {
+        const stateData = stateDocSnap.data();
         const state: AuctionState = {
-          id: stateData.id,
-          tournamentId: stateData.tournament_id,
-          currentPlayerId: stateData.current_player_id,
+          id: stateData.id || tournamentId,
+          tournamentId: stateData.tournament_id || tournamentId,
+          currentPlayerId: stateData.current_player_id || null,
           currentBid: Number(stateData.current_bid || 0),
-          highestBidderTeamId: stateData.highest_bidder_team_id,
+          highestBidderTeamId: stateData.highest_bidder_team_id || null,
           bidHistory: (stateData.bid_history as unknown as BidHistoryEntry[]) || [],
-          status: stateData.status as any,
-          timerEndsAt: stateData.timer_ends_at,
+          status: stateData.status || 'idle',
+          timerEndsAt: stateData.timer_ends_at || null,
           updatedAt: stateData.updated_at,
         };
         setAuctionState(state);
         activePlayerId = state.currentPlayerId || null;
       }
 
-      // 2. Fetch non-legacy players from Supabase (public safe columns)
+      // 2. Fetch players from Firebase
       console.log('👥 Fetching players for tournament:', tournamentId);
 
-      // Clear any "cleared" flags that might be hiding players
+      // Clear any "cleared" flags
       try {
         localStorage.removeItem('kapl_all_players_cleared');
         localStorage.removeItem(`kapl_everything_reset_${tournamentId}`);
         localStorage.removeItem('kapl_auction_manually_reset_' + tournamentId);
       } catch {}
 
-      const { data: allPlayers, error: playersError } = await supabase
-        .from('players')
-        .select('id, name, photo_url, role, batting_style, bowling_style, tournament_id, team_id, jersey_number, base_price, sold_price, auction_status, created_at, updated_at')
-        .order('name');
+      const playersRef = collection(firestore, 'players');
+      const playersSnapshot = await getDocs(playersRef);
+      const allPlayers = playersSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
 
       console.log('✅ Fetched total players from DB:', allPlayers?.length || 0);
       if (playersError) {
@@ -373,16 +369,14 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
         }
       }
 
-      // 3. Fetch teams for this tournament
+      // 3. Fetch teams from Firebase
       console.log('📋 Fetching teams for tournament:', tournamentId);
-      const { data: teamsData, error: teamsError } = await supabase
-        .from('teams')
-        .select('id,name,group,logo,primary_color,owner_name,owner_email,owner_user_id,initial_purse,remaining_purse,max_squad_size,tournament_id')
-        .eq('tournament_id', tournamentId)
-        .order('name');
+      const teamsRef = collection(firestore, 'teams');
+      const teamsQuery = query(teamsRef, where('tournament_id', '==', tournamentId));
+      const teamsSnapshot = await getDocs(teamsQuery);
+      const teamsData = teamsSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
 
       console.log('✅ Fetched teams:', teamsData?.length || 0, 'teams for', tournamentId);
-      if (teamsError) throw teamsError;
 
       let metaMap: Record<string, any> = {};
       try {
@@ -503,14 +497,14 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
       }
 
       console.log('🎯 Fetch complete for tournament:', tournamentId, 'players:', mappedPlayers.length);
-      // 4. Load sales history from DB with fallback to localStorage
+      // 4. Load sales history from Firebase
       try {
-        const { data: bidsData } = await supabase
-          .from('auction_bids')
-          .select('id,player_id,team_id,bid_amount,created_at,tournament_id')
-          .eq('tournament_id', tournamentId)
-          .order('created_at', { ascending: false })
-          .limit(1000);
+        const bidsRef = collection(firestore, 'auction_bids');
+        const bidsQuery = query(bidsRef, where('tournament_id', '==', tournamentId));
+        const bidsSnapshot = await getDocs(bidsQuery);
+        const bidsData = bidsSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }))
+          .sort((a: any, b: any) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
+          .slice(0, 1000);
 
         if (bidsData && bidsData.length > 0) {
           const loadedHistory: AuctionSaleLog[] = bidsData.map((b) => {
