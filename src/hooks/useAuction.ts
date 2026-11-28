@@ -1,13 +1,72 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { firestore, auth } from '@/integrations/firebase/client';
-import { collection, query, where, getDocs, onSnapshot, doc, getDoc, setDoc, updateDoc, addDoc } from 'firebase/firestore';
-import { PlayerRecord, Team, AuctionState, BidHistoryEntry, PlayerRole, DEFAULT_TEAMS, DEFAULT_WOMENS_TEAMS } from '@/lib/cricketTypes';
-import { formatPlayerRole } from '@/lib/utils';
-import { useAuth, isValidUuid, syncPlayerToAuctionAndTournament } from '@/contexts/AuthContext';
+import { firestore } from '@/integrations/firebase/client';
+import {
+  addDoc,
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  onSnapshot,
+  query,
+  setDoc,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
+import {
+  AgeGroup,
+  AuctionState,
+  BidHistoryEntry,
+  DEFAULT_TEAMS,
+  DEFAULT_WOMENS_TEAMS,
+  PlayerRecord,
+  PlayerRole,
+  Team,
+} from '@/lib/cricketTypes';
+import { formatPlayerRole, inferAgeGroup, stripUndefined } from '@/lib/utils';
+import { useAuth, syncPlayerToAuctionAndTournament } from '@/contexts/AuthContext';
 import { saveToPlayerVault, removePlayerFromLocalStores, clearLocalPlayersForTournament } from '@/lib/exportRegistrations';
 import { toast } from 'sonner';
 import { playAuctionGavel, playBoundaryFour } from '@/lib/soundEffects';
 import { triggerQuickBurst } from '@/lib/confetti';
+
+function mapFirestorePlayerDoc(p: any, fallbackTournamentId: string): PlayerRecord {
+  const tId = p.tournament_id || p.tournamentId || fallbackTournamentId;
+  const gender = p.gender || (tId === 'kapl-3-womens' ? 'female' : 'male');
+  return {
+    id: p.id,
+    userId: p.user_id || p.userId || undefined,
+    tournamentId: tId,
+    teamId: p.team_id ?? p.teamId ?? null,
+    name: p.name,
+    role: (p.role as PlayerRole) || 'all_rounder',
+    battingStyle: p.batting_style || p.battingStyle || undefined,
+    bowlingStyle: p.bowling_style || p.bowlingStyle || undefined,
+    photoUrl: p.photo_url ?? p.photoUrl ?? null,
+    basePrice: Number(p.base_price ?? p.basePrice ?? 100),
+    soldPrice: (p.sold_price ?? p.soldPrice) ? Number(p.sold_price ?? p.soldPrice) : null,
+    auctionStatus: p.auction_status || p.auctionStatus || 'pending',
+    jerseyNumber: p.jersey_number ?? p.jerseyNumber ?? null,
+    mobileNumber: p.mobile_number ?? p.mobileNumber ?? null,
+    gender,
+    ageGroup: inferAgeGroup(tId, gender, p.age_group || p.ageGroup),
+    experience: p.experience || undefined,
+    previousTeam: p.previous_team || p.previousTeam || undefined,
+    pastAchievements: p.past_achievements || p.pastAchievements || undefined,
+    bio: p.bio || undefined,
+    createdAt: p.created_at || p.createdAt || undefined,
+    updatedAt: p.updated_at || p.updatedAt || undefined,
+  };
+}
+
+function formatFirestoreError(err: any): string {
+  const msg = String(err?.message || err || 'Unknown Firestore error');
+  const code = String(err?.code || '');
+  if (code === 'not-found' || msg.includes('does not exist')) {
+    return 'Firestore database (default) is not created yet for kapl-auction. Enable Cloud Firestore in Firebase Console.';
+  }
+  return msg;
+}
 
 export const AUCTION_CATEGORIES: { id: PlayerRole | 'all'; label: string; icon: string; description: string }[] = [
   { id: 'all', label: 'All Players', icon: '🌟', description: 'Complete roster of tournament candidates' },
@@ -47,7 +106,6 @@ export interface AuctionSaleLog {
   timestamp: number;
 }
 
-let sharedAuctionBroadcastChannel: any = null;
 let sharedAuctionTabSync: BroadcastChannel | null = null;
 let sharedSharedTabSync: BroadcastChannel | null = null;
 let broadcastChannelSupported = false;
@@ -156,6 +214,8 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
     return [];
   });
   const lastAddedPlayerIdRef = useRef<string | null>(null);
+  const playerPoolRef = useRef<PlayerRecord[]>(playerPool);
+  playerPoolRef.current = playerPool;
   const timerRef = useRef<NodeJS.Timeout | null>(null);
   const fetchDataDebounceRef = useRef<NodeJS.Timeout | null>(null);
 
@@ -185,25 +245,29 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
       setIsLoading(true);
 
       // 1. Fetch auction state from Firebase
-      const stateDocRef = doc(firestore, 'auction_state', tournamentId);
-      const stateDocSnap = await getDoc(stateDocRef);
-
       let activePlayerId: string | null = null;
-      if (stateDocSnap.exists()) {
-        const stateData = stateDocSnap.data();
-        const state: AuctionState = {
-          id: stateData.id || tournamentId,
-          tournamentId: stateData.tournament_id || tournamentId,
-          currentPlayerId: stateData.current_player_id || null,
-          currentBid: Number(stateData.current_bid || 0),
-          highestBidderTeamId: stateData.highest_bidder_team_id || null,
-          bidHistory: (stateData.bid_history as unknown as BidHistoryEntry[]) || [],
-          status: stateData.status || 'idle',
-          timerEndsAt: stateData.timer_ends_at || null,
-          updatedAt: stateData.updated_at,
-        };
-        setAuctionState(state);
-        activePlayerId = state.currentPlayerId || null;
+      try {
+        const stateDocRef = doc(firestore, 'auction_state', tournamentId);
+        const stateDocSnap = await getDoc(stateDocRef);
+
+        if (stateDocSnap.exists()) {
+          const stateData = stateDocSnap.data();
+          const state: AuctionState = {
+            id: stateData.id || tournamentId,
+            tournamentId: stateData.tournament_id || tournamentId,
+            currentPlayerId: stateData.current_player_id || null,
+            currentBid: Number(stateData.current_bid || 0),
+            highestBidderTeamId: stateData.highest_bidder_team_id || null,
+            bidHistory: (stateData.bid_history as unknown as BidHistoryEntry[]) || [],
+            status: stateData.status || 'idle',
+            timerEndsAt: stateData.timer_ends_at || null,
+            updatedAt: stateData.updated_at,
+          };
+          setAuctionState(state);
+          activePlayerId = state.currentPlayerId || null;
+        }
+      } catch (stateErr: any) {
+        console.warn('Firestore auction_state fetch notice:', formatFirestoreError(stateErr));
       }
 
       // 2. Fetch players from Firebase
@@ -216,60 +280,34 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
         localStorage.removeItem('kapl_auction_manually_reset_' + tournamentId);
       } catch {}
 
-      const playersRef = collection(firestore, 'players');
-      const playersSnapshot = await getDocs(playersRef);
-      const allPlayers = playersSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
-
-      console.log('✅ Fetched total players from DB:', allPlayers?.length || 0);
-      if (playersError) {
-        console.warn('Supabase players select notice (falling back to baseline & local vault):', playersError.message);
+      let allPlayers: any[] = [];
+      let playersError: Error | null = null;
+      try {
+        const playersRef = collection(firestore, 'players');
+        const playersSnapshot = await getDocs(playersRef);
+        allPlayers = playersSnapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
+      } catch (pErr: any) {
+        playersError = pErr instanceof Error ? pErr : new Error(String(pErr?.message || pErr));
+        console.warn('Firestore players fetch notice (falling back to local vault):', formatFirestoreError(pErr));
       }
 
-      let mappedPlayers: PlayerRecord[] = (allPlayers || [])
+      console.log('✅ Fetched total players from DB:', allPlayers.length);
+
+      let mappedPlayers: PlayerRecord[] = allPlayers
         .filter((p: any) => {
           if (!p || !p.name || /^[ab][1-4]-/.test(p.id) || p.id?.startsWith('seed_')) return false;
-          // Filter by tournament if set on player (allows 'all' or matching tournament)
           if (p.tournament_id && p.tournament_id !== 'all' && p.tournament_id !== tournamentId) {
             return false;
           }
           return true;
         })
-        .map((p: any) => ({
-          id: p.id,
-          userId: p.user_id || undefined,
-          tournamentId: p.tournament_id || tournamentId,
-          teamId: p.team_id,
-          name: p.name,
-          role: (p.role as PlayerRole) || 'all_rounder',
-          battingStyle: p.batting_style || undefined,
-          bowlingStyle: p.bowling_style || undefined,
-          photoUrl: p.photo_url,
-          basePrice: Number(p.base_price || 100),
-          soldPrice: p.sold_price ? Number(p.sold_price) : null,
-          auctionStatus: p.auction_status || 'pending',
-          jerseyNumber: p.jersey_number,
-          mobileNumber: (p as any).mobile_number || null,
-        }));
+        .map((p: any) => mapFirestorePlayerDoc(p, tournamentId))
+        .sort((a, b) => (a.name || '').localeCompare(b.name || ''));
 
       // Cache remote DB players into local vault
-      (allPlayers || []).forEach((rawPlayer: any) => {
+      allPlayers.forEach((rawPlayer: any) => {
         if (!rawPlayer || !rawPlayer.name || /^[ab][1-4]-/.test(rawPlayer.id) || rawPlayer.id?.startsWith('seed_')) return;
-        saveToPlayerVault({
-          id: rawPlayer.id,
-          userId: rawPlayer.user_id || undefined,
-          tournamentId: rawPlayer.tournament_id || tournamentId,
-          teamId: rawPlayer.team_id,
-          name: rawPlayer.name,
-          role: (rawPlayer.role as PlayerRole) || 'all_rounder',
-          battingStyle: rawPlayer.batting_style || undefined,
-          bowlingStyle: rawPlayer.bowling_style || undefined,
-          photoUrl: rawPlayer.photo_url,
-          basePrice: Number(rawPlayer.base_price || 100),
-          soldPrice: rawPlayer.sold_price ? Number(rawPlayer.sold_price) : null,
-          auctionStatus: rawPlayer.auction_status || 'pending',
-          jerseyNumber: rawPlayer.jersey_number,
-          mobileNumber: rawPlayer.mobile_number || null,
-        });
+        saveToPlayerVault(mapFirestorePlayerDoc(rawPlayer, tournamentId));
       });
 
       const isCleared = typeof window !== 'undefined' && (
@@ -371,12 +409,19 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
 
       // 3. Fetch teams from Firebase
       console.log('📋 Fetching teams for tournament:', tournamentId);
-      const teamsRef = collection(firestore, 'teams');
-      const teamsQuery = query(teamsRef, where('tournament_id', '==', tournamentId));
-      const teamsSnapshot = await getDocs(teamsQuery);
-      const teamsData = teamsSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+      let teamsData: any[] = [];
+      try {
+        const teamsRef = collection(firestore, 'teams');
+        const teamsQuery = query(teamsRef, where('tournament_id', '==', tournamentId));
+        const teamsSnapshot = await getDocs(teamsQuery);
+        teamsData = teamsSnapshot.docs
+          .map((d) => ({ id: d.id, ...d.data() }) as any)
+          .sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
+      } catch (tErr: any) {
+        console.warn('Firestore teams fetch notice (using defaults/local cache):', formatFirestoreError(tErr));
+      }
 
-      console.log('✅ Fetched teams:', teamsData?.length || 0, 'teams for', tournamentId);
+      console.log('✅ Fetched teams:', teamsData.length, 'teams for', tournamentId);
 
       let metaMap: Record<string, any> = {};
       try {
@@ -502,12 +547,13 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
         const bidsRef = collection(firestore, 'auction_bids');
         const bidsQuery = query(bidsRef, where('tournament_id', '==', tournamentId));
         const bidsSnapshot = await getDocs(bidsQuery);
-        const bidsData = bidsSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }))
-          .sort((a: any, b: any) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
+        const bidsData: any[] = bidsSnapshot.docs
+          .map((d) => ({ id: d.id, ...d.data() }) as any)
+          .sort((a: any, b: any) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime())
           .slice(0, 1000);
 
-        if (bidsData && bidsData.length > 0) {
-          const loadedHistory: AuctionSaleLog[] = bidsData.map((b) => {
+        if (bidsData.length > 0) {
+          const loadedHistory: AuctionSaleLog[] = bidsData.map((b: any) => {
             const player = mappedPlayers.find((p) => p.id === b.player_id);
             const team = (teamsData || []).find((t: any) => t.id === b.team_id);
             return {
@@ -521,7 +567,7 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
               teamColor: team?.primary_color || '0 0% 50%',
               amount: Number(b.bid_amount),
               status: 'sold',
-              timestamp: new Date(b.created_at).getTime(),
+              timestamp: b.created_at ? new Date(b.created_at).getTime() : Date.now(),
             };
           });
           setSalesHistory(loadedHistory);
@@ -919,37 +965,76 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
       }, 300);
     };
 
-    const channel = supabase
-      .channel(`auction-room-${tournamentId}`, {
-        config: { broadcast: { self: true } },
-      })
-      .on('broadcast', { event: 'auction_sync' }, (msg) => {
-        if (msg?.payload) handleSyncPayload(msg.payload);
-      })
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'auction_state', filter: `tournament_id=eq.${tournamentId}` },
-        () => {
-          debouncedFetchData();
+    // Firestore real-time onSnapshot listeners across all viewers and devices
+    let skipInitialState = true;
+    const unsubscribeState = onSnapshot(
+      doc(firestore, 'auction_state', tournamentId),
+      (snap) => {
+        if (skipInitialState) {
+          skipInitialState = false;
+          return;
         }
-      )
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'players' },
-        () => {
-          debouncedFetchData();
-        }
-      )
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'teams', filter: `tournament_id=eq.${tournamentId}` },
-        () => {
-          debouncedFetchData();
-        }
-      )
-      .subscribe();
+        if (!snap.exists()) return;
+        const stateData = snap.data();
+        const nextState: AuctionState = {
+          id: stateData.id || tournamentId,
+          tournamentId: stateData.tournament_id || tournamentId,
+          currentPlayerId: stateData.current_player_id || null,
+          currentBid: Number(stateData.current_bid || 0),
+          highestBidderTeamId: stateData.highest_bidder_team_id || null,
+          bidHistory: (stateData.bid_history as unknown as BidHistoryEntry[]) || [],
+          status: stateData.status || 'idle',
+          timerEndsAt: stateData.timer_ends_at || null,
+          updatedAt: stateData.updated_at,
+        };
+        setAuctionState(nextState);
 
-    sharedAuctionBroadcastChannel = channel;
+        if (nextState.currentPlayerId) {
+          const matching = playerPoolRef.current.find((p) => p.id === nextState.currentPlayerId);
+          if (matching) {
+            setCurrentPlayer(matching);
+            try {
+              localStorage.setItem(`kapl_auction_active_player_${tournamentId}`, matching.id);
+            } catch {}
+          } else {
+            debouncedFetchData();
+          }
+        }
+      },
+      (err) => {
+        console.warn('Firestore auction_state listener notice:', formatFirestoreError(err));
+      }
+    );
+
+    let skipInitialPlayers = true;
+    const unsubscribePlayers = onSnapshot(
+      collection(firestore, 'players'),
+      () => {
+        if (skipInitialPlayers) {
+          skipInitialPlayers = false;
+          return;
+        }
+        debouncedFetchData();
+      },
+      (err) => {
+        console.warn('Firestore players listener notice:', formatFirestoreError(err));
+      }
+    );
+
+    let skipInitialTeams = true;
+    const unsubscribeTeams = onSnapshot(
+      query(collection(firestore, 'teams'), where('tournament_id', '==', tournamentId)),
+      () => {
+        if (skipInitialTeams) {
+          skipInitialTeams = false;
+          return;
+        }
+        debouncedFetchData();
+      },
+      (err) => {
+        console.warn('Firestore teams listener notice:', formatFirestoreError(err));
+      }
+    );
 
     // Cross-tab broadcast channel listener
     const handleTabMessage = (e: MessageEvent) => {
@@ -1047,8 +1132,9 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
     window.addEventListener('focus', handleVisibilityOrFocus);
 
     return () => {
-      supabase.removeChannel(channel);
-      sharedAuctionBroadcastChannel = null;
+      unsubscribeState();
+      unsubscribePlayers();
+      unsubscribeTeams();
       if (fetchDataDebounceRef.current) {
         clearTimeout(fetchDataDebounceRef.current);
       }
@@ -1067,17 +1153,9 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
     };
   }, [tournamentId, fetchData]);
 
-  // Broadcast helper with fallback for failed channels
+  // Broadcast helper across tabs and local window listeners
   const broadcastAuctionEvent = useCallback((event: string, data: any) => {
     const envelope = { event, ...data, tournamentId };
-
-    if (sharedAuctionBroadcastChannel) {
-      sharedAuctionBroadcastChannel
-        .send({ type: 'broadcast', event: 'auction_sync', payload: envelope })
-        .catch(() => {
-          console.warn('Supabase broadcast channel send failed, falling back to local events');
-        });
-    }
 
     if (broadcastChannelSupported) {
       try {
@@ -1152,27 +1230,26 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
 
     try {
       const stateId = auctionState?.id || tournamentId;
-      const { error } = await supabase
-        .from('auction_state')
-        .upsert({
+      const now = new Date().toISOString();
+      await setDoc(
+        doc(firestore, 'auction_state', tournamentId),
+        stripUndefined({
           id: stateId,
           tournament_id: tournamentId,
           current_player_id: player.id,
-          current_bid: player.soldPrice || player.basePrice,
+          current_bid: player.soldPrice || player.basePrice || 100,
           highest_bidder_team_id: player.teamId || null,
+          bid_history: [],
           status: player.auctionStatus === 'sold' ? 'sold' : player.auctionStatus === 'unsold' ? 'unsold' : 'idle',
           timer_ends_at: null,
-          updated_at: new Date().toISOString(),
-        });
-
-      if (error) {
-        console.error('Failed to update spotlight in auction_state:', error);
-        toast.error('Spotlight sync notice: ' + error.message);
-      } else {
-        toast.info(`⚡ Now in Spotlight: ${player.name || 'Player'} (${formatPlayerRole(player.role)})`);
-      }
+          updated_at: now,
+        }),
+        { merge: true }
+      );
+      toast.info(`⚡ Now in Spotlight: ${player.name || 'Player'} (${formatPlayerRole(player.role)})`);
     } catch (err: any) {
-      console.error('DB update exception for spotlight player:', err);
+      console.error('Firestore update exception for spotlight player:', formatFirestoreError(err));
+      toast.error('Spotlight sync notice: ' + formatFirestoreError(err));
     }
   };
 
@@ -1281,34 +1358,40 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
         bidHistoryEntry: newBidEntry,
       });
 
-      // 3. Persist to Supabase
+      // 3. Persist to Firestore
       try {
-        await supabase
-          .from('auction_state')
-          .upsert({
+        const updatedBidHistory = [newBidEntry, ...(auctionState?.bidHistory || [])].slice(0, 50);
+        await setDoc(
+          doc(firestore, 'auction_state', tournamentId),
+          stripUndefined({
             id: auctionState?.id || tournamentId,
             tournament_id: tournamentId,
             current_player_id: targetPlayer.id,
             current_bid: bidAmount,
             highest_bidder_team_id: targetTeam.id,
+            bid_history: updatedBidHistory,
             status: 'bidding',
             updated_at: now,
-          });
+          }),
+          { merge: true }
+        );
 
-        await supabase
-          .from('auction_bids')
-          .insert({
+        await addDoc(
+          collection(firestore, 'auction_bids'),
+          stripUndefined({
             tournament_id: tournamentId,
             player_id: targetPlayer.id,
             team_id: targetTeam.id,
             bid_amount: bidAmount,
-            bidder_user_id: isValidUuid(user?.id) ? user!.id : null,
-          });
+            bidder_user_id: user?.id || null,
+            created_at: now,
+          })
+        );
       } catch (dbErr) {
-        console.warn('Bid sync background notice:', dbErr);
+        console.warn('Bid sync background notice:', formatFirestoreError(dbErr));
       }
     },
-    [currentPlayer, teams, tournamentId, user, auctionState, broadcastAuctionEvent]
+    [currentPlayer, teams, tournamentId, user, isAdmin, auctionState, broadcastAuctionEvent]
   );
 
   // ADMIN ACTION: Decide SOLD (Select Team & Price)
@@ -1366,97 +1449,82 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
       { id: targetPlayer.id, name: targetPlayer.name, photo: targetPlayer.photoUrl, role: targetPlayer.role, soldPrice },
     ];
 
-    // 1. Persist directly to Supabase tables (players, teams, auction_state, auction_bids)
+    // 1. Atomically persist sale across players, teams, auction_state, and auction_bids in Firestore
     try {
       const dbTournamentId =
         targetPlayer.tournamentId && targetPlayer.tournamentId !== 'all'
           ? targetPlayer.tournamentId
           : tournamentId;
 
-      // Attempt 1: Call sell_player_to_team RPC
-      let rpcSucceeded = false;
-      try {
-        const { error: rpcErr } = await supabase.rpc('sell_player_to_team', {
-          p_tournament_id: dbTournamentId,
-          p_player_id: targetPlayer.id,
-          p_team_id: targetTeam.id,
-          p_sold_price: soldPrice,
-          p_bidder_user_id: isValidUuid(user?.id) ? user!.id : null,
-        });
-        if (!rpcErr) {
-          rpcSucceeded = true;
-        } else {
-          console.warn('sell_player_to_team RPC notice:', rpcErr.message);
-        }
-      } catch (e) {
-        console.warn('sell_player_to_team RPC call notice:', e);
-      }
+      const batch = writeBatch(firestore);
 
-      if (!rpcSucceeded) {
-        const { error: playerError } = await supabase
-          .from('players')
-          .upsert(
-            {
-              id: targetPlayer.id,
-              tournament_id: dbTournamentId,
-              name: targetPlayer.name,
-              role: targetPlayer.role || 'all_rounder',
-              batting_style: targetPlayer.battingStyle || null,
-              bowling_style: targetPlayer.bowlingStyle || null,
-              photo_url: targetPlayer.photoUrl || null,
-              jersey_number: targetPlayer.jerseyNumber ?? null,
-              base_price: minBasePrice,
-              team_id: targetTeam.id,
-              sold_price: soldPrice,
-              auction_status: 'sold',
-              updated_at: now,
-            },
-            { onConflict: 'id' }
-          );
+      batch.set(
+        doc(firestore, 'players', targetPlayer.id),
+        stripUndefined({
+          id: targetPlayer.id,
+          tournament_id: dbTournamentId,
+          name: targetPlayer.name,
+          role: targetPlayer.role || 'all_rounder',
+          batting_style: targetPlayer.battingStyle || null,
+          bowling_style: targetPlayer.bowlingStyle || null,
+          photo_url: targetPlayer.photoUrl || null,
+          jersey_number: targetPlayer.jerseyNumber ?? null,
+          gender: targetPlayer.gender || (dbTournamentId === 'kapl-3-womens' ? 'female' : 'male'),
+          age_group: targetPlayer.ageGroup || inferAgeGroup(dbTournamentId, targetPlayer.gender),
+          base_price: minBasePrice,
+          team_id: targetTeam.id,
+          sold_price: soldPrice,
+          auction_status: 'sold',
+          updated_at: now,
+        }),
+        { merge: true }
+      );
 
-        if (playerError) {
-          console.warn('Auction player update notice (persisting locally & realtime):', playerError.message);
-        }
+      batch.set(
+        doc(firestore, 'teams', targetTeam.id),
+        stripUndefined({
+          id: targetTeam.id,
+          tournament_id: targetTeam.tournamentId || dbTournamentId,
+          name: targetTeam.name,
+          remaining_purse: newRemainingPurse,
+          players: updatedPlayersJson,
+          player_count: updatedPlayersJson.length,
+          updated_at: now,
+        }),
+        { merge: true }
+      );
 
-        const { error: teamError } = await supabase
-          .from('teams')
-          .update({
-            remaining_purse: newRemainingPurse,
-            players: updatedPlayersJson as any,
-            player_count: updatedPlayersJson.length,
-            updated_at: now,
-          })
-          .eq('id', targetTeam.id);
+      batch.set(
+        doc(firestore, 'auction_state', tournamentId),
+        stripUndefined({
+          id: auctionState?.id || tournamentId,
+          tournament_id: tournamentId,
+          current_player_id: targetPlayer.id,
+          current_bid: soldPrice,
+          highest_bidder_team_id: targetTeam.id,
+          status: 'sold',
+          timer_ends_at: null,
+          updated_at: now,
+        }),
+        { merge: true }
+      );
 
-        if (teamError) {
-          console.warn('Auction team purse update notice (persisting locally & realtime):', teamError.message);
-        }
+      const bidDocRef = doc(collection(firestore, 'auction_bids'));
+      batch.set(
+        bidDocRef,
+        stripUndefined({
+          tournament_id: tournamentId,
+          player_id: targetPlayer.id,
+          team_id: targetTeam.id,
+          bid_amount: soldPrice,
+          bidder_user_id: user?.id || null,
+          created_at: now,
+        })
+      );
 
-        await supabase
-          .from('auction_state')
-          .upsert({
-            id: auctionState?.id || tournamentId,
-            tournament_id: tournamentId,
-            current_player_id: targetPlayer.id,
-            current_bid: soldPrice,
-            highest_bidder_team_id: targetTeam.id,
-            status: 'sold',
-            timer_ends_at: null,
-            updated_at: now,
-          });
-
-        await supabase
-          .from('auction_bids')
-          .insert({
-            tournament_id: tournamentId,
-            player_id: targetPlayer.id,
-            team_id: targetTeam.id,
-            bid_amount: soldPrice,
-            bidder_user_id: isValidUuid(user?.id) ? user!.id : null,
-          });
-      }
+      await batch.commit();
     } catch (dbErr: any) {
-      console.warn('Auction sale remote notice (proceeding with local state & broadcast):', dbErr);
+      console.warn('Auction sale Firestore notice (proceeding with local state & broadcast):', formatFirestoreError(dbErr));
     }
 
     // 2. Database confirmed sale. Now update UI state, vault, localStorage, and broadcast.
@@ -1614,32 +1682,33 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
 
       saveToPlayerVault({ ...targetPlayer, auctionStatus: 'unsold', teamId: null, soldPrice: null });
 
-      const { error: pErr } = await supabase
-        .from('players')
-        .upsert(
-          {
-            id: targetPlayer.id,
-            tournament_id: dbTournamentId,
-            name: targetPlayer.name,
-            role: targetPlayer.role || 'all_rounder',
-            batting_style: targetPlayer.battingStyle || null,
-            bowling_style: targetPlayer.bowlingStyle || null,
-            photo_url: targetPlayer.photoUrl || null,
-            jersey_number: targetPlayer.jerseyNumber ?? null,
-            base_price: targetPlayer.basePrice || 100,
-            auction_status: 'unsold',
-            team_id: null,
-            sold_price: null,
-            updated_at: now,
-          },
-          { onConflict: 'id' }
-        );
-      if (pErr) console.error('Failed to update player status to unsold:', pErr);
+      const batch = writeBatch(firestore);
+      batch.set(
+        doc(firestore, 'players', targetPlayer.id),
+        stripUndefined({
+          id: targetPlayer.id,
+          tournament_id: dbTournamentId,
+          name: targetPlayer.name,
+          role: targetPlayer.role || 'all_rounder',
+          batting_style: targetPlayer.battingStyle || null,
+          bowling_style: targetPlayer.bowlingStyle || null,
+          photo_url: targetPlayer.photoUrl || null,
+          jersey_number: targetPlayer.jerseyNumber ?? null,
+          gender: targetPlayer.gender || (dbTournamentId === 'kapl-3-womens' ? 'female' : 'male'),
+          age_group: targetPlayer.ageGroup || inferAgeGroup(dbTournamentId, targetPlayer.gender),
+          base_price: targetPlayer.basePrice || 100,
+          auction_status: 'unsold',
+          team_id: null,
+          sold_price: null,
+          updated_at: now,
+        }),
+        { merge: true }
+      );
 
       const stateId = auctionState?.id || tournamentId;
-      const { error: sErr } = await supabase
-        .from('auction_state')
-        .upsert({
+      batch.set(
+        doc(firestore, 'auction_state', tournamentId),
+        stripUndefined({
           id: stateId,
           tournament_id: tournamentId,
           current_player_id: targetPlayer.id,
@@ -1647,10 +1716,13 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
           highest_bidder_team_id: null,
           timer_ends_at: null,
           updated_at: now,
-        });
-      if (sErr) console.error('Failed to update auction_state to unsold:', sErr);
+        }),
+        { merge: true }
+      );
+
+      await batch.commit();
     } catch (err: any) {
-      console.error('DB persistence error for unsold player:', err?.message || err);
+      console.error('Firestore persistence error for unsold player:', formatFirestoreError(err));
     }
   };
 
@@ -1716,51 +1788,65 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
 
     try {
       const now = new Date().toISOString();
+      const batch = writeBatch(firestore);
+
       if (updatedTeamRecord) {
         const ut = updatedTeamRecord as Team;
-        await supabase
-          .from('teams')
-          .update({
+        batch.set(
+          doc(firestore, 'teams', ut.id),
+          stripUndefined({
+            id: ut.id,
+            tournament_id: ut.tournamentId || tournamentId,
             remaining_purse: ut.remainingPurse,
-            players: (ut.players || []) as any,
+            players: ut.players || [],
             player_count: ut.playerCount,
             updated_at: now,
-          })
-          .eq('id', ut.id);
+          }),
+          { merge: true }
+        );
       }
 
-      await supabase
-        .from('players')
-        .update({
+      batch.set(
+        doc(firestore, 'players', targetPlayer.id),
+        {
           auction_status: 'pending',
           team_id: null,
           sold_price: null,
           updated_at: now,
-        })
-        .eq('id', targetPlayer.id);
+        },
+        { merge: true }
+      );
 
-      await supabase
-        .from('auction_bids')
-        .delete()
-        .eq('player_id', targetPlayer.id)
-        .eq('tournament_id', tournamentId);
+      const bidSnap = await getDocs(
+        query(collection(firestore, 'auction_bids'), where('player_id', '==', targetPlayer.id))
+      );
+      bidSnap.docs.forEach((bDoc) => {
+        if (!bDoc.data()?.tournament_id || bDoc.data()?.tournament_id === tournamentId) {
+          batch.delete(bDoc.ref);
+        }
+      });
 
       if (auctionState?.currentPlayerId === targetPlayer.id || currentPlayer?.id === targetPlayer.id) {
-        await supabase
-          .from('auction_state')
-          .upsert({
+        batch.set(
+          doc(firestore, 'auction_state', tournamentId),
+          stripUndefined({
             id: auctionState?.id || tournamentId,
             tournament_id: tournamentId,
             current_player_id: targetPlayer.id,
             current_bid: targetPlayer.basePrice || 100,
             highest_bidder_team_id: null,
+            bid_history: [],
             status: 'idle',
             timer_ends_at: null,
             updated_at: now,
-          });
+          }),
+          { merge: true }
+        );
       }
+
+      await batch.commit();
     } catch (err: any) {
-      console.warn('DB persistence notice for revert player:', err?.message || err);
+      console.warn('Firestore persistence notice for revert player:', formatFirestoreError(err));
     }
   };
 
@@ -1804,12 +1890,20 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
     toast.success(`⚡ Accelerated Round Started! ${unsoldPlayers.length} unsold players are back on the podium.`);
 
     try {
-      await supabase
-        .from('players')
-        .update({ auction_status: 'pending', team_id: null, sold_price: null, updated_at: new Date().toISOString() })
-        .in('id', unsoldPlayers.map((p) => p.id));
+      const now = new Date().toISOString();
+      for (let i = 0; i < unsoldPlayers.length; i += 450) {
+        const batch = writeBatch(firestore);
+        unsoldPlayers.slice(i, i + 450).forEach((p) => {
+          batch.set(
+            doc(firestore, 'players', p.id),
+            { auction_status: 'pending', team_id: null, sold_price: null, updated_at: now },
+            { merge: true }
+          );
+        });
+        await batch.commit();
+      }
     } catch (err: any) {
-      console.warn('DB update for accelerated round:', err);
+      console.warn('Firestore update for accelerated round:', formatFirestoreError(err));
     }
   };
 
@@ -1871,31 +1965,37 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
       window.dispatchEvent(new CustomEvent('kapl-teams-updated', { detail: updatedTeams }));
     }
 
-    // 4. Delete from database & sync affected teams/state
+    // 4. Delete from Firestore & sync affected teams/state
     try {
       const now = new Date().toISOString();
-      await supabase.from('auction_bids').delete().eq('player_id', playerId);
-      if (isAdmin && isValidUuid(user?.id)) {
-        await supabase.rpc('delete_player_by_id', { p_id: playerId });
-      }
-      await supabase.from('players').delete().eq('id', playerId);
+      const batch = writeBatch(firestore);
+
+      const bidSnap = await getDocs(
+        query(collection(firestore, 'auction_bids'), where('player_id', '==', playerId))
+      );
+      bidSnap.docs.forEach((bDoc) => batch.delete(bDoc.ref));
+
+      batch.delete(doc(firestore, 'players', playerId));
 
       for (const ut of affectedTeams) {
-        await supabase
-          .from('teams')
-          .update({
+        batch.set(
+          doc(firestore, 'teams', ut.id),
+          stripUndefined({
+            id: ut.id,
+            tournament_id: ut.tournamentId || tournamentId,
             remaining_purse: ut.remainingPurse,
-            players: (ut.players || []) as any,
+            players: ut.players || [],
             player_count: ut.playerCount,
             updated_at: now,
-          })
-          .eq('id', ut.id);
+          }),
+          { merge: true }
+        );
       }
 
       if (currentPlayer?.id === playerId || auctionState?.currentPlayerId === playerId) {
-        await supabase
-          .from('auction_state')
-          .upsert({
+        batch.set(
+          doc(firestore, 'auction_state', tournamentId),
+          stripUndefined({
             id: auctionState?.id || tournamentId,
             tournament_id: tournamentId,
             current_player_id: nextSpotlight?.id || null,
@@ -1904,10 +2004,14 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
             status: nextSpotlight?.auctionStatus === 'sold' ? 'sold' : nextSpotlight?.auctionStatus === 'unsold' ? 'unsold' : 'idle',
             timer_ends_at: null,
             updated_at: now,
-          });
+          }),
+          { merge: true }
+        );
       }
+
+      await batch.commit();
     } catch (e) {
-      console.warn('DB player delete error in auction:', e);
+      console.warn('Firestore player delete notice in auction:', formatFirestoreError(e));
     }
     toast.success('Player permanently deleted from auction');
   }, [tournamentId, playerPool, teams, currentPlayer, salesHistory, auctionState?.id, auctionState?.currentPlayerId, broadcastAuctionEvent, isAdmin, user?.id]);
@@ -1923,6 +2027,7 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
     mobileNumber?: string | null;
     photoUrl?: string | null;
     gender?: 'male' | 'female';
+    ageGroup?: AgeGroup;
     tournamentId?: string;
   }): Promise<{ success: boolean; player?: PlayerRecord; error?: string }> => {
     try {
@@ -1937,15 +2042,10 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
         return { success: false, error: 'Player name is required' };
       }
 
-      console.log('🔍 Checking Supabase session...', { playerName: cleanName });
-      const { data: { session: liveSession } } = await supabase.auth.getSession();
-      if (!liveSession?.access_token) {
-        console.warn('Supabase auth session not detected, attempting operation with authorized client credentials...');
-      }
-
       const targetTourn = playerInput.tournamentId || 'all';
       const generatedId = `p_c_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
       const basePrice = Number(playerInput.basePrice || 100);
+      const now = new Date().toISOString();
 
       const dualTournaments = targetTourn === 'all'
         ? ['kapl-3-mens', 'kapl-3-womens']
@@ -1955,6 +2055,8 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
 
       for (const tId of dualTournaments) {
         const idForTourn = tId === 'kapl-3-womens' ? `${generatedId}_w` : generatedId;
+        const resolvedGender = playerInput.gender || (tId === 'kapl-3-womens' ? 'female' : 'male');
+        const resolvedAgeGroup = playerInput.ageGroup || inferAgeGroup(tId, resolvedGender);
 
         const playerRecord: PlayerRecord = {
           id: idForTourn,
@@ -1969,22 +2071,20 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
           jerseyNumber: playerInput.jerseyNumber ? Number(playerInput.jerseyNumber) : null,
           mobileNumber: playerInput.mobileNumber || null,
           photoUrl: playerInput.photoUrl || null,
-          createdAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
+          gender: resolvedGender,
+          ageGroup: resolvedAgeGroup,
+          createdAt: now,
+          updatedAt: now,
         };
 
         if (tId === tournamentId) {
           createdForCurrent = playerRecord;
         }
 
-        let dbSuccess = false;
-        let lastDbError: string | null = null;
-
-        // 1. Primary: Direct upsert to public.players
         try {
-          const { error: insError } = await supabase
-            .from('players')
-            .upsert({
+          await setDoc(
+            doc(firestore, 'players', idForTourn),
+            stripUndefined({
               id: idForTourn,
               name: cleanName,
               photo_url: playerInput.photoUrl || null,
@@ -1992,55 +2092,26 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
               batting_style: playerInput.battingStyle || null,
               bowling_style: playerInput.bowlingStyle || null,
               jersey_number: playerInput.jerseyNumber ? Number(playerInput.jerseyNumber) : null,
+              mobile_number: playerInput.mobileNumber || null,
               tournament_id: tId,
+              gender: resolvedGender,
+              age_group: resolvedAgeGroup,
               base_price: basePrice,
               auction_status: 'pending',
-            }, { onConflict: 'id' });
-
-          if (!insError) {
-            dbSuccess = true;
-          } else {
-            lastDbError = insError.message;
-            console.warn(`Direct upsert failed for ${idForTourn}:`, insError);
-          }
+              created_at: now,
+              updated_at: now,
+            }),
+            { merge: true }
+          );
         } catch (dbErr: any) {
-          lastDbError = dbErr?.message || String(dbErr);
-          console.warn(`Direct upsert exception for ${idForTourn}:`, dbErr);
-        }
-
-        // 2. Fallback: RPC register_new_player
-        if (!dbSuccess) {
-          try {
-            const { error: rpcError } = await supabase.rpc('register_new_player', {
-              p_id: idForTourn,
-              p_name: cleanName,
-              p_role: playerInput.role || 'all_rounder',
-              p_batting_style: playerInput.battingStyle || 'Right-hand bat',
-              p_bowling_style: playerInput.bowlingStyle || 'Right-arm medium',
-              p_jersey_number: playerInput.jerseyNumber ? Number(playerInput.jerseyNumber) : null,
-              p_photo_url: playerInput.photoUrl || null,
-              p_tournament_id: tId,
-              p_base_price: basePrice,
-            });
-
-            if (!rpcError) {
-              dbSuccess = true;
-            } else {
-              lastDbError = rpcError.message;
-              console.warn(`RPC register_new_player failed for ${idForTourn}:`, rpcError);
-            }
-          } catch (rpcErr: any) {
-            lastDbError = rpcErr?.message || String(rpcErr);
-            console.warn(`RPC register_new_player exception for ${idForTourn}:`, rpcErr);
-          }
-        }
-
-        if (!dbSuccess) {
-          console.error(`Failed to save player to Supabase (${idForTourn}):`, lastDbError);
-          throw new Error(lastDbError || `Failed to save player ${idForTourn} to Supabase`);
+          const errMsg = formatFirestoreError(dbErr);
+          console.error(`Failed to save player to Firestore (${idForTourn}):`, errMsg);
+          throw new Error(errMsg);
         }
       }
 
+      const masterGender = playerInput.gender || (targetTourn === 'kapl-3-womens' ? 'female' : 'male');
+      const masterAgeGroup = playerInput.ageGroup || inferAgeGroup(targetTourn, masterGender);
       const masterRecord: PlayerRecord = {
         id: generatedId,
         name: cleanName,
@@ -2054,15 +2125,14 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
         jerseyNumber: playerInput.jerseyNumber ? Number(playerInput.jerseyNumber) : null,
         mobileNumber: playerInput.mobileNumber || null,
         photoUrl: playerInput.photoUrl || null,
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
+        gender: masterGender,
+        ageGroup: masterAgeGroup,
+        createdAt: now,
+        updatedAt: now,
       };
 
       // 3. Save to unresettable registration vault
-      saveToPlayerVault({
-        ...masterRecord,
-        gender: playerInput.gender || (targetTourn === 'kapl-3-womens' ? 'female' : 'male'),
-      });
+      saveToPlayerVault(masterRecord);
 
       // 4. Update in-memory state & localStorage only when the active tournament was included
       const activeCandidate = createdForCurrent || masterRecord;
@@ -2093,49 +2163,34 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
         setSelectedCategory('all');
       }
 
-      // 5. Sync to registered players list and auction across all tabs (with timeout)
-      console.log('🔄 Syncing player to auction and tournament...', { playerId: activeCandidate.id });
-      const syncPromise = syncPlayerToAuctionAndTournament(masterRecord);
-      const syncTimeout = new Promise((_, reject) =>
-        setTimeout(() => reject(new Error('Player sync timeout after 10s')), 10000)
-      );
+      // 5. Sync to registered players list and auction across all tabs
       try {
-        await Promise.race([syncPromise, syncTimeout]);
-        console.log('✅ Player sync complete', { playerId: activeCandidate.id });
-      } catch (timeoutErr) {
-        console.warn('⚠️ Player sync timeout, continuing anyway', { playerId: activeCandidate.id });
-        // Don't throw - continue anyway since the player was already saved to Supabase
+        await syncPlayerToAuctionAndTournament(masterRecord);
+      } catch (syncErr) {
+        console.warn('Player local sync notice:', syncErr);
       }
 
-      // 6. Broadcast across tabs and Supabase channels (with timeout)
-      console.log('📢 Broadcasting player added event...', { playerId: activeCandidate.id });
-      const broadcastPromise = Promise.resolve(broadcastAuctionEvent('auction_player_added', {
-        player: activeCandidate,
-        tournamentId: targetTourn,
-      }));
-      const broadcastTimeout = new Promise((_, reject) =>
-        setTimeout(() => reject(new Error('Broadcast timeout after 5s')), 5000)
-      );
+      // 6. Broadcast across tabs
       try {
-        await Promise.race([broadcastPromise, broadcastTimeout]);
-        console.log('✅ Broadcast complete', { playerId: activeCandidate.id });
-      } catch (timeoutErr) {
-        console.warn('⚠️ Broadcast timeout, continuing anyway', { playerId: activeCandidate.id });
-        // Don't throw - broadcast is non-critical
+        broadcastAuctionEvent('auction_player_added', {
+          player: activeCandidate,
+          tournamentId: targetTourn,
+        });
+      } catch (bErr) {
+        console.warn('Broadcast notice:', bErr);
       }
 
-      // Re-synchronize from Supabase
       setTimeout(() => {
         fetchData();
       }, 300);
 
-      toast.success(`🏏 ${cleanName} added to Supabase and live auction!`);
+      toast.success(`🏏 ${cleanName} added to Firebase and live auction!`);
       return { success: true, player: activeCandidate };
     } catch (err: any) {
       console.error('❌ Error adding player to auction:', err);
-      return { success: false, error: err?.message || 'Unknown error adding player' };
+      return { success: false, error: formatFirestoreError(err) };
     }
-  }, [tournamentId, broadcastAuctionEvent, user?.id, isAdmin, fetchData]);
+  }, [tournamentId, broadcastAuctionEvent, isAdmin, fetchData]);
 
   return {
     tournamentId,
@@ -2216,31 +2271,66 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
 
       try {
         const now = new Date().toISOString();
-        await supabase.from('auction_bids').delete().eq('tournament_id', tournamentId);
-        if (resetPlayers.length > 0) {
-          await supabase
-            .from('players')
-            .update({ auction_status: 'pending', team_id: null, sold_price: null, updated_at: now })
-            .in('id', resetPlayers.map((p) => p.id));
+        const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+
+        const bidsSnap = await getDocs(
+          query(collection(firestore, 'auction_bids'), where('tournament_id', '==', tournamentId))
+        );
+        bidsSnap.docs.forEach((bDoc) => ops.push((b) => b.delete(bDoc.ref)));
+
+        resetPlayers.forEach((p) => {
+          ops.push((b) =>
+            b.set(
+              doc(firestore, 'players', p.id),
+              { auction_status: 'pending', team_id: null, sold_price: null, updated_at: now },
+              { merge: true }
+            )
+          );
+        });
+
+        freshTeams.forEach((t) => {
+          ops.push((b) =>
+            b.set(
+              doc(firestore, 'teams', t.id),
+              stripUndefined({
+                id: t.id,
+                tournament_id: tournamentId,
+                initial_purse: 10000,
+                remaining_purse: 10000,
+                players: [],
+                player_count: 0,
+                updated_at: now,
+              }),
+              { merge: true }
+            )
+          );
+        });
+
+        ops.push((b) =>
+          b.set(
+            doc(firestore, 'auction_state', tournamentId),
+            stripUndefined({
+              id: auctionState?.id || tournamentId,
+              tournament_id: tournamentId,
+              current_player_id: firstSpotlight?.id || null,
+              current_bid: firstSpotlight?.basePrice || 100,
+              highest_bidder_team_id: null,
+              bid_history: [],
+              status: 'idle',
+              timer_ends_at: null,
+              updated_at: now,
+            }),
+            { merge: true }
+          )
+        );
+
+        for (let i = 0; i < ops.length; i += 450) {
+          const batch = writeBatch(firestore);
+          ops.slice(i, i + 450).forEach((applyOp) => applyOp(batch));
+          await batch.commit();
         }
-        await supabase
-          .from('teams')
-          .update({ remaining_purse: 10000, players: [] as any, player_count: 0, updated_at: now })
-          .eq('tournament_id', tournamentId);
-        await supabase
-          .from('auction_state')
-          .upsert({
-            id: auctionState?.id || tournamentId,
-            tournament_id: tournamentId,
-            current_player_id: firstSpotlight?.id || null,
-            current_bid: firstSpotlight?.basePrice || 100,
-            highest_bidder_team_id: null,
-            status: 'idle',
-            timer_ends_at: null,
-            updated_at: now,
-          });
       } catch (err: any) {
-        console.warn('DB reset background notice:', err);
+        console.warn('Firestore reset background notice:', formatFirestoreError(err));
       }
 
       return {
@@ -2285,26 +2375,61 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
 
       try {
         const now = new Date().toISOString();
-        await supabase.from('auction_bids').delete().eq('tournament_id', tournamentId);
-        await supabase.from('players').delete().or(`tournament_id.eq.${tournamentId},tournament_id.eq.all`);
-        await supabase
-          .from('teams')
-          .update({ remaining_purse: 10000, players: [] as any, player_count: 0, updated_at: now })
-          .eq('tournament_id', tournamentId);
-        await supabase
-          .from('auction_state')
-          .upsert({
-            id: auctionState?.id || tournamentId,
-            tournament_id: tournamentId,
-            current_player_id: null,
-            current_bid: 100,
-            highest_bidder_team_id: null,
-            status: 'idle',
-            timer_ends_at: null,
-            updated_at: now,
-          });
+        const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+
+        const bidsSnap = await getDocs(
+          query(collection(firestore, 'auction_bids'), where('tournament_id', '==', tournamentId))
+        );
+        bidsSnap.docs.forEach((bDoc) => ops.push((b) => b.delete(bDoc.ref)));
+
+        const playersSnap = await getDocs(
+          query(collection(firestore, 'players'), where('tournament_id', 'in', [tournamentId, 'all']))
+        );
+        playersSnap.docs.forEach((pDoc) => ops.push((b) => b.delete(pDoc.ref)));
+
+        freshTeams.forEach((t) => {
+          ops.push((b) =>
+            b.set(
+              doc(firestore, 'teams', t.id),
+              stripUndefined({
+                id: t.id,
+                tournament_id: tournamentId,
+                initial_purse: 10000,
+                remaining_purse: 10000,
+                players: [],
+                player_count: 0,
+                updated_at: now,
+              }),
+              { merge: true }
+            )
+          );
+        });
+
+        ops.push((b) =>
+          b.set(
+            doc(firestore, 'auction_state', tournamentId),
+            stripUndefined({
+              id: auctionState?.id || tournamentId,
+              tournament_id: tournamentId,
+              current_player_id: null,
+              current_bid: 100,
+              highest_bidder_team_id: null,
+              bid_history: [],
+              status: 'idle',
+              timer_ends_at: null,
+              updated_at: now,
+            }),
+            { merge: true }
+          )
+        );
+
+        for (let i = 0; i < ops.length; i += 450) {
+          const batch = writeBatch(firestore);
+          ops.slice(i, i + 450).forEach((applyOp) => applyOp(batch));
+          await batch.commit();
+        }
       } catch (err: any) {
-        console.warn('DB clear players background notice:', err);
+        console.warn('Firestore clear players background notice:', formatFirestoreError(err));
       }
 
       return {

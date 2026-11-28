@@ -93,32 +93,41 @@ export default function OwnerDashboard() {
       const teamsRef = collection(firestore, 'teams');
       const teamsQuery = query(teamsRef, where('tournament_id', '==', activeTournamentId));
       const teamsSnapshot = await getDocs(teamsQuery);
-      const allTeamsData = teamsSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+      const allTeamsData: any[] = teamsSnapshot.docs.map((d) => ({ id: d.id, ...d.data() }) as any);
 
-      setAvailableTeams(allTeamsData || []);
+      setAvailableTeams(allTeamsData);
 
-      let myTeamData = (allTeamsData || []).find(
-        (t) => (t.owner_email && t.owner_email.toLowerCase().trim() === cleanEmail) || t.owner_user_id === user.id
-      ) || null;
+      // Fetch all tournament players once from Firebase (replaces per-team Supabase queries)
+      let firestorePlayers: any[] = [];
+      try {
+        const playersSnapshot = await getDocs(
+          query(collection(firestore, 'players'), where('tournament_id', '==', activeTournamentId))
+        );
+        firestorePlayers = playersSnapshot.docs.map((d) => ({ id: d.id, ...d.data() }) as any);
+      } catch (pErr) {
+        console.warn('Firestore players lookup notice in OwnerDashboard:', pErr);
+      }
+
+      let myTeamData: any =
+        allTeamsData.find(
+          (t) =>
+            (t.owner_email && String(t.owner_email).toLowerCase().trim() === cleanEmail) ||
+            t.owner_user_id === user.id
+        ) || null;
 
       // If Admin visits without a designated team, inspect the selected or first franchise
-      if (!myTeamData && isAdmin && allTeamsData && allTeamsData.length > 0) {
+      if (!myTeamData && isAdmin && allTeamsData.length > 0) {
         myTeamData = allTeamsData.find((t) => t.id === selectedAdminTeamId) || allTeamsData[0];
       }
 
       if (myTeamData) {
-        // Fetch my team's players using granted safe columns
-        const { data: myPlayersData } = await supabase
-          .from('players')
-          .select('id, name, photo_url, role, batting_style, bowling_style, tournament_id, team_id, jersey_number, base_price, sold_price, auction_status, created_at, updated_at')
-          .eq('team_id', myTeamData.id)
-          .eq('tournament_id', activeTournamentId);
+        const myPlayersData = firestorePlayers.filter((p) => p.team_id === myTeamData.id);
 
         // Merge in-memory sold players from playerPool
         const poolSold = (playerPool || []).filter(
           (p) => p.teamId === myTeamData.id && p.auctionStatus === 'sold'
         );
-        const combined = [...(myPlayersData || [])];
+        const combined = [...myPlayersData];
         poolSold.forEach((p) => {
           if (!combined.some((cp) => cp.id === p.id)) {
             combined.push({
@@ -142,6 +151,8 @@ export default function OwnerDashboard() {
 
         const teamWithPlayers: TeamData = {
           ...myTeamData,
+          id: myTeamData.id,
+          name: myTeamData.name || 'Franchise',
           players: combined,
         };
 
@@ -149,36 +160,40 @@ export default function OwnerDashboard() {
         calculateMyStats(teamWithPlayers);
       }
 
-      if (!allTeamsError && allTeamsData) {
-        // Fetch player counts and spending for each team
-        const teamsStatsPromises = allTeamsData.map(async (team) => {
-          const { data: players } = await supabase
-            .from('players')
-            .select('id, name, photo_url, role, base_price, sold_price, auction_status, team_id')
-            .eq('team_id', team.id)
-            .eq('tournament_id', activeTournamentId);
+      if (allTeamsData.length > 0) {
+        const allTeamsStats: TeamStats[] = allTeamsData.map((team) => {
+          const fbPlayers = firestorePlayers.filter((p) => p.team_id === team.id);
+          const poolPlayers = (playerPool || []).filter(
+            (p) => p.teamId === team.id && p.auctionStatus === 'sold'
+          );
+          const mergedList = [...fbPlayers];
+          poolPlayers.forEach((pp) => {
+            if (!mergedList.some((fp) => fp.id === pp.id)) {
+              mergedList.push(pp);
+            }
+          });
 
-          const playerList = players || [];
-          const totalSpent = playerList.reduce(
-            (sum, p: any) => sum + (p.sold_price || p.soldPrice || p.base_price || p.basePrice || 0),
+          const totalSpent = mergedList.reduce(
+            (sum, p: any) => sum + Number(p.sold_price || p.soldPrice || p.base_price || p.basePrice || 0),
             0
           );
-          const soldPlayers = playerList.filter((p: any) => p.auction_status === 'sold' || p.auctionStatus === 'sold').length;
+          const soldPlayers = mergedList.filter(
+            (p: any) => p.auction_status === 'sold' || p.auctionStatus === 'sold'
+          ).length;
+          const initialPurse = Number(team.initial_purse || team.initialPurse || 10000);
 
           return {
             teamId: team.id,
-            teamName: team.name,
-            ownerName: team.owner_name || 'TBD',
-            totalPlayers: playerList.length,
+            teamName: team.name || 'Team',
+            ownerName: team.owner_name || team.ownerName || 'TBD',
+            totalPlayers: mergedList.length,
             soldPlayers,
             totalSpent,
-            remainingPurse: (team.initial_purse || (team as any).initialPurse || 10000) - totalSpent,
-            initialPurse: team.initial_purse || (team as any).initialPurse || 10000,
+            remainingPurse: initialPurse - totalSpent,
+            initialPurse,
           };
         });
 
-        const allTeamsStats = await Promise.all(teamsStatsPromises);
-        // Filter out my team and sort by spending
         const otherTeamsStats = allTeamsStats
           .filter((t) => !myTeamData || t.teamId !== myTeamData.id)
           .sort((a, b) => b.totalSpent - a.totalSpent);

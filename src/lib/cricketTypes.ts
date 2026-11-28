@@ -73,6 +73,7 @@ export const DEFAULT_TOURNAMENTS: Tournament[] = [
 
 export type PlayerRole = 'batter' | 'bowler' | 'all_rounder' | 'wicket_keeper';
 export type AuctionStatus = 'pending' | 'bidding' | 'sold' | 'unsold';
+export type AgeGroup = 'mens' | 'womens' | 'boys' | 'girls';
 
 export interface PlayerRecord {
   id: string;
@@ -90,6 +91,7 @@ export interface PlayerRecord {
   jerseyNumber?: number | null;
   mobileNumber?: string | null;
   gender?: 'male' | 'female' | string;
+  ageGroup?: AgeGroup;
   experience?: 'new' | 'season_2' | 'season_1' | 'veteran';
   previousTeam?: string;
   pastAchievements?: string;

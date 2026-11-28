@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, lazy, Suspense } from 'react';
 import { PlayerRecord, Team, PlayerRole } from '@/lib/cricketTypes';
-import { formatPlayerRole, formatMoney } from '@/lib/utils';
+import { formatAgeGroup, formatPlayerRole, formatMoney, inferAgeGroup } from '@/lib/utils';
 import { useAuth } from '@/contexts/AuthContext';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -503,7 +503,12 @@ export function SinglePlayerAuctionStage({
               </div>
 
               <div className="w-full min-w-0">
-                <div className="mb-2">{getRoleBadge(player.role)}</div>
+                <div className="mb-2 flex flex-wrap items-center justify-center gap-1.5">
+                  {getRoleBadge(player.role)}
+                  <Badge variant="outline" className="text-[10px] font-bold border-white/15 bg-white/[0.04]">
+                    {formatAgeGroup(inferAgeGroup(player.tournamentId || tournamentId, player.gender, player.ageGroup))}
+                  </Badge>
+                </div>
                 <h2 className="text-2xl sm:text-3xl md:text-4xl font-black text-foreground tracking-tight break-words">
                   {player.name}
                 </h2>

@@ -1,4 +1,5 @@
-import { supabase } from '@/integrations/supabase/client';
+import { firestore } from '@/integrations/firebase/client';
+import { collection, getDocs, limit, onSnapshot, query } from 'firebase/firestore';
 import { logger } from '@/lib/logger';
 
 type RealtimeListener = (data: any) => void;
@@ -13,41 +14,26 @@ interface PollingSubscription {
 
 const pollingSubscriptions = new Map<string, PollingSubscription>();
 let realtimeHealthy = true;
-let pollInterval = 5000; // 5 seconds default
+const pollInterval = 5000; // 5 seconds default
 
 export function initRealtimeFallback() {
-  // Monitor real-time subscription health
   const healthCheck = setInterval(() => {
     checkRealtimeHealth();
-  }, 30000); // Check every 30 seconds
+  }, 30000);
 
   return () => clearInterval(healthCheck);
 }
 
 async function checkRealtimeHealth(): Promise<boolean> {
   try {
-    // Try to subscribe to a test channel
-    const channel = supabase.channel('health-check');
-
-    channel.subscribe((status) => {
-      if (status === 'SUBSCRIBED') {
-        realtimeHealthy = true;
-        logger.debug('Real-time connection healthy');
-      } else if (status === 'CLOSED') {
-        realtimeHealthy = false;
-        logger.warn('Real-time connection closed, falling back to polling');
-        resumeAllPolling();
-      }
-    });
-
-    // Clean up after check
-    setTimeout(() => {
-      supabase.removeChannel(channel);
-    }, 5000);
-
-    return realtimeHealthy;
+    await getDocs(query(collection(firestore, 'tournaments'), limit(1)));
+    realtimeHealthy = true;
+    logger.debug('Firebase Firestore connection healthy');
+    return true;
   } catch (error) {
-    logger.error('Real-time health check failed', error);
+    logger.warn('Firebase Firestore health check notice, enabling polling fallback', {
+      error: error instanceof Error ? error.message : String(error),
+    });
     realtimeHealthy = false;
     resumeAllPolling();
     return false;
@@ -62,44 +48,32 @@ export function subscribeWithFallback<T>(
   const key = `${table}_${Math.random().toString(36).substring(7)}`;
 
   if (realtimeHealthy) {
-    // Use real-time subscription
-    const channel = supabase
-      .channel(`changes_${key}`)
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: table,
-        },
-        (payload) => {
-          const rawRecord =
-            payload.new && Object.keys(payload.new).length > 0 ? payload.new : payload.old;
-          const record = rawRecord as T | undefined;
-          if (!filter || (record && filter(record))) {
-            logger.debug(`Real-time update: ${table}`, { action: payload.eventType });
-            fetchAndCallback(table, callback, filter);
-          }
+    const unsubscribe = onSnapshot(
+      collection(firestore, table),
+      (snapshot) => {
+        let rows = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }) as unknown as T);
+        if (filter) {
+          rows = rows.filter(filter);
         }
-      )
-      .subscribe((status) => {
-        if (status === 'CLOSED') {
-          logger.warn(`Real-time subscription closed for ${table}, enabling polling fallback`);
-          realtimeHealthy = false;
-          startPolling(key, table, callback, filter);
-        }
-      });
+        callback(rows);
+      },
+      (err) => {
+        logger.warn(`Firestore listener notice for ${table}, enabling polling fallback`, {
+          error: err.message,
+        });
+        realtimeHealthy = false;
+        startPolling(key, table, callback, filter);
+      }
+    );
 
-    // Return unsubscribe function
     return () => {
-      supabase.removeChannel(channel);
+      unsubscribe();
       stopPolling(key);
     };
-  } else {
-    // Use polling fallback
-    startPolling(key, table, callback, filter);
-    return () => stopPolling(key);
   }
+
+  startPolling(key, table, callback, filter);
+  return () => stopPolling(key);
 }
 
 function startPolling<T>(
@@ -130,10 +104,7 @@ function startPolling<T>(
     }
   };
 
-  // Initial fetch
   poll();
-
-  // Set up recurring polls
   subscription.interval = setInterval(poll, pollInterval);
   pollingSubscriptions.set(key, subscription);
 }
@@ -151,11 +122,16 @@ function resumeAllPolling() {
   for (const [key, subscription] of pollingSubscriptions) {
     if (!subscription.interval) {
       logger.info(`Resuming polling for ${subscription.table}`);
-      startPolling(key, subscription.table, (data: any) => {
-        for (const listener of subscription.listeners) {
-          listener(data);
-        }
-      }, subscription.filter);
+      startPolling(
+        key,
+        subscription.table,
+        (data: any) => {
+          for (const listener of subscription.listeners) {
+            listener(data);
+          }
+        },
+        subscription.filter
+      );
     }
   }
 }
@@ -166,30 +142,14 @@ async function fetchAndCallback<T>(
   filter?: (row: T) => boolean
 ) {
   try {
-    const cols =
-      table === 'players'
-        ? 'id, name, photo_url, role, batting_style, bowling_style, tournament_id, team_id, jersey_number, base_price, sold_price, auction_status'
-        : '*';
-    const dynamicClient = supabase as unknown as {
-      from: (tableName: string) => {
-        select: (columns: string) => Promise<{ data: T[] | null; error: { message?: string } | null }>;
-      };
-    };
-    const { data, error } = await dynamicClient.from(table).select(cols);
-
-    if (error) {
-      logger.error(`Failed to fetch ${table}`, error);
-      return;
-    }
-
-    let filtered = (data as T[]) || [];
+    const snap = await getDocs(collection(firestore, table));
+    let filtered = snap.docs.map((d) => ({ id: d.id, ...d.data() }) as unknown as T);
     if (filter) {
       filtered = filtered.filter(filter);
     }
-
     callback(filtered);
   } catch (error) {
-    logger.error(`Error fetching ${table}`, error);
+    logger.error(`Error fetching ${table} from Firestore`, error);
   }
 }
 
@@ -208,9 +168,4 @@ export function getPollingStatus() {
     activePolling: subscriptions.length > 0,
     subscriptions,
   };
-}
-
-export function setPollInterval(intervalMs: number) {
-  pollInterval = intervalMs;
-  logger.debug(`Polling interval updated to ${intervalMs}ms`);
 }

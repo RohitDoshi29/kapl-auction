@@ -1,47 +1,119 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { auth, firestore } from '@/integrations/firebase/client';
-import { User as FirebaseUser, onAuthStateChanged, signOut as firebaseSignOut } from 'firebase/auth';
-import { doc, getDoc, collection, query, where, getDocs, setDoc, updateDoc } from 'firebase/firestore';
-import { PlayerRecord, PlayerRole } from '@/lib/cricketTypes';
-import { getTournamentPlayerId } from '@/lib/utils';
+import {
+  User as FirebaseUser,
+  GoogleAuthProvider,
+  createUserWithEmailAndPassword,
+  onAuthStateChanged,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut as firebaseSignOut,
+  updatePassword as firebaseUpdatePassword,
+  updateProfile as firebaseUpdateProfile,
+} from 'firebase/auth';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  query,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
+import { AgeGroup, PlayerRecord, PlayerRole } from '@/lib/cricketTypes';
+import { getTournamentPlayerId, inferAgeGroup, stripUndefined } from '@/lib/utils';
 import { saveToPlayerVault } from '@/lib/exportRegistrations';
 
+export interface AuthUser {
+  id: string;
+  uid: string;
+  email: string | null;
+  displayName?: string | null;
+  photoURL?: string | null;
+  user_metadata?: Record<string, any>;
+}
+
+export interface AuthSession {
+  user: AuthUser;
+  access_token?: string;
+}
+
+const SUPER_ADMIN_EMAIL = 'rohit.doshi2007@gmail.com';
+const ELEVATED_ROLES = ['co_admin', 'owner', 'primary_scorer', 'secondary_scorer', 'captain'] as const;
+
+/**
+ * Validates both Firebase Auth UIDs (alphanumeric 6-128 chars) and legacy UUID strings.
+ */
 export const isValidUuid = (id?: string | null): boolean =>
-  Boolean(id && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id));
+  Boolean(id && /^[a-zA-Z0-9_-]{6,128}$/.test(id.trim()));
 
-const isMissingRpcError = (msg?: string, code?: string): boolean => {
-  const lower = (msg || '').toLowerCase();
-  return (
-    code === 'PGRST202' ||
-    code === '42883' ||
-    lower.includes('could not find the function') ||
-    lower.includes('does not exist')
-  );
-};
+export const isValidUserId = isValidUuid;
 
-async function syncRoleRpcByEmail(
-  action: 'assign' | 'revoke',
-  cleanEmail: string,
-  role?: UserRole | null,
-  hasSession?: boolean
-): Promise<{ error: Error | null }> {
-  if (!hasSession) return { error: null };
-  const isElevatedRole = Boolean(role && role !== 'player' && role !== 'user');
-  const { error } =
-    action === 'assign' && isElevatedRole
-      ? await supabase.rpc('admin_assign_role_by_email', {
-          p_email: cleanEmail,
-          p_role: role as any,
-        })
-      : await supabase.rpc('admin_revoke_role_by_email', {
-          p_email: cleanEmail,
-          p_role: isElevatedRole ? (role as any) : null,
-        });
+function toAuthUser(fbUser: FirebaseUser): AuthUser {
+  return {
+    id: fbUser.uid,
+    uid: fbUser.uid,
+    email: fbUser.email,
+    displayName: fbUser.displayName,
+    photoURL: fbUser.photoURL,
+    user_metadata: {
+      name: fbUser.displayName || fbUser.email?.split('@')[0] || 'Player',
+      full_name: fbUser.displayName || fbUser.email?.split('@')[0] || 'Player',
+      avatar_url: fbUser.photoURL || '',
+      picture: fbUser.photoURL || '',
+    },
+  };
+}
 
-  if (error && !isMissingRpcError(error.message, error.code)) {
-    return { error: new Error(error.message) };
+function mapFirebaseAuthError(err: unknown, fallbackMessage: string): Error {
+  const code = (err as { code?: string })?.code || '';
+  const rawMessage = (err as { message?: string })?.message || fallbackMessage;
+
+  if (
+    code === 'auth/invalid-credential' ||
+    code === 'auth/wrong-password' ||
+    code === 'auth/user-not-found'
+  ) {
+    return new Error('Invalid login credentials. Please check your email and password.');
   }
-  return { error: null };
+  if (code === 'auth/email-already-in-use') {
+    return new Error('This email is already registered. Please sign in instead.');
+  }
+  if (code === 'auth/weak-password') {
+    return new Error('Password is too weak. Please choose at least 8 characters.');
+  }
+  if (code === 'auth/too-many-requests') {
+    return new Error('Too many failed attempts. Please wait a moment and try again.');
+  }
+  if (code === 'auth/requires-recent-login') {
+    return new Error('Please sign out and sign back in before changing your password.');
+  }
+  if (code === 'auth/popup-closed-by-user') {
+    return new Error('Google sign-in popup was closed before completing sign-in.');
+  }
+  return new Error(rawMessage);
+}
+
+function resolveHighestRole(roles: Array<string | undefined | null>): UserRole {
+  const priority: UserRole[] = [
+    'admin',
+    'co_admin',
+    'primary_scorer',
+    'secondary_scorer',
+    'owner',
+    'captain',
+    'player',
+    'user',
+  ];
+  for (const candidate of priority) {
+    if (candidate && roles.includes(candidate)) {
+      return candidate;
+    }
+  }
+  return null;
 }
 
 export async function syncPlayerToAuctionAndTournament(playerRecord: PlayerRecord) {
@@ -79,13 +151,16 @@ export async function syncPlayerToAuctionAndTournament(playerRecord: PlayerRecor
           if (Array.isArray(parsed)) {
             auctionList = parsed.filter((p: any) => p && !/^[ab][1-4]-/.test(p.id));
           }
-        } catch {}
+        } catch {
+          // Ignore malformed local cache
+        }
       }
       const tournRecordId = getTournamentPlayerId(playerRecord.id, tId, playerRecord.name);
       const tournRecord: PlayerRecord = {
         ...playerRecord,
         id: tournRecordId || playerRecord.id,
         tournamentId: tId,
+        ageGroup: playerRecord.ageGroup || inferAgeGroup(tId, playerRecord.gender),
       };
       const aucIdx = auctionList.findIndex(
         (p) => p.id === tournRecord.id || (p.userId && tournRecord.userId && p.userId === tournRecord.userId)
@@ -97,7 +172,6 @@ export async function syncPlayerToAuctionAndTournament(playerRecord: PlayerRecor
       }
       localStorage.setItem(`kapl_auction_players_${tId}`, JSON.stringify(auctionList));
 
-      // Ensure active player exists for live bidding
       const activeId = localStorage.getItem(`kapl_auction_active_player_${tId}`);
       if (!activeId || auctionList.length === 1) {
         localStorage.setItem(`kapl_auction_active_player_${tId}`, tournRecord.id);
@@ -105,15 +179,20 @@ export async function syncPlayerToAuctionAndTournament(playerRecord: PlayerRecor
     }
 
     // 3. Dispatch window events for instantaneous in-tab reactiveness
-    // Dispatch for each tournament separately so filters work correctly
     if (typeof window !== 'undefined') {
-      const tournamentsToDispatch = playerRecord.tournamentId === 'all'
-        ? ['kapl-3-mens', 'kapl-3-womens']
-        : [playerRecord.tournamentId || 'kapl-3-mens'];
+      const tournamentsToDispatch =
+        playerRecord.tournamentId === 'all'
+          ? ['kapl-3-mens', 'kapl-3-womens']
+          : [playerRecord.tournamentId || 'kapl-3-mens'];
 
       for (const tId of tournamentsToDispatch) {
         const tournRecordId = getTournamentPlayerId(playerRecord.id, tId, playerRecord.name);
-        const dispatchRecord = { ...playerRecord, id: tournRecordId || playerRecord.id, tournamentId: tId };
+        const dispatchRecord = {
+          ...playerRecord,
+          id: tournRecordId || playerRecord.id,
+          tournamentId: tId,
+          ageGroup: playerRecord.ageGroup || inferAgeGroup(tId, playerRecord.gender),
+        };
         window.dispatchEvent(
           new CustomEvent('kapl_player_added', {
             detail: { player: dispatchRecord, tournamentId: tId },
@@ -154,54 +233,24 @@ export async function syncPlayerToAuctionAndTournament(playerRecord: PlayerRecor
           aucTabChannel.close();
         }, 1000);
       }
-    } catch {}
-
-    // 5. Broadcast to Supabase channels for both Men's and Women's leagues
-    for (const tId of targetTournaments) {
-      try {
-        const tournRecord = { ...playerRecord, tournamentId: tId };
-        const auctionChannel = supabase.channel(`auction-room-${tId}`);
-        await auctionChannel.send({
-          type: 'broadcast',
-          event: 'auction_sync',
-          payload: {
-            event: 'auction_player_added',
-            player: tournRecord,
-            tournamentId: tId,
-          },
-        });
-
-        const dirChannel = supabase.channel(`player-dir-auction-sync-${tId}`);
-        await dirChannel.send({
-          type: 'broadcast',
-          event: 'auction_sync',
-          payload: {
-            event: 'auction_player_added',
-            player: tournRecord,
-            tournamentId: tId,
-          },
-        });
-      } catch {}
+    } catch {
+      // Ignore BroadcastChannel restriction in private browsing
     }
-
-    // Global Live Match store channel
-    try {
-      const globalChannel = supabase.channel('kapl-live-match-sync');
-      await globalChannel.send({
-        type: 'broadcast',
-        event: 'auction_player_added',
-        payload: {
-          player: playerRecord,
-          tournamentId: 'all',
-        },
-      });
-    } catch {}
   } catch (e) {
     console.warn('Failed to sync player to auction and tournament:', e);
   }
 }
 
-export type UserRole = 'admin' | 'co_admin' | 'primary_scorer' | 'secondary_scorer' | 'owner' | 'captain' | 'player' | 'user' | null;
+export type UserRole =
+  | 'admin'
+  | 'co_admin'
+  | 'primary_scorer'
+  | 'secondary_scorer'
+  | 'owner'
+  | 'captain'
+  | 'player'
+  | 'user'
+  | null;
 
 export type KaplExperienceLevel = 'new' | 'season_2' | 'season_1' | 'veteran';
 
@@ -217,6 +266,7 @@ export interface SignUpMetadata {
   accountType?: 'player' | 'owner' | 'captain' | 'spectator' | 'user';
   photoUrl?: string;
   gender?: 'male' | 'female';
+  ageGroup?: AgeGroup;
   experience?: KaplExperienceLevel;
   previousTeam?: string;
   pastAchievements?: string;
@@ -235,14 +285,15 @@ export interface UserProfile {
   tournamentId?: string;
   playerId?: string | null;
   gender?: 'male' | 'female';
+  ageGroup?: AgeGroup;
   experience?: KaplExperienceLevel;
   previousTeam?: string;
   pastAchievements?: string;
 }
 
 interface AuthContextType {
-  user: User | null;
-  session: Session | null;
+  user: AuthUser | null;
+  session: AuthSession | null;
   userRole: UserRole;
   profile: UserProfile | null;
   isLoading: boolean;
@@ -274,185 +325,220 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
+async function lookupFirestoreRoleByEmailOrUid(userId?: string | null, cleanEmail?: string): Promise<UserRole> {
+  const foundRoles: string[] = [];
+
+  if (cleanEmail) {
+    try {
+      const directSnap = await getDoc(doc(firestore, 'user_roles', cleanEmail));
+      if (directSnap.exists() && directSnap.data()?.role) {
+        foundRoles.push(String(directSnap.data().role));
+      }
+    } catch {
+      // Ignore single-doc read error if Firestore not initialized
+    }
+
+    try {
+      const emailSnap = await getDocs(
+        query(collection(firestore, 'user_roles'), where('email', '==', cleanEmail))
+      );
+      emailSnap.docs.forEach((d) => {
+        if (d.data()?.role) foundRoles.push(String(d.data().role));
+      });
+    } catch {
+      // Ignore query fallback errors
+    }
+  }
+
+  if (userId && isValidUuid(userId)) {
+    try {
+      const uidSnap = await getDocs(
+        query(collection(firestore, 'user_roles'), where('user_id', '==', userId))
+      );
+      uidSnap.docs.forEach((d) => {
+        if (d.data()?.role) foundRoles.push(String(d.data().role));
+      });
+    } catch {
+      // Ignore query fallback errors
+    }
+  }
+
+  return resolveHighestRole(foundRoles);
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [user, setUser] = useState<User | null>(null);
-  const [session, setSession] = useState<Session | null>(null);
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [session, setSession] = useState<AuthSession | null>(null);
   const [userRole, setUserRole] = useState<UserRole>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
-  const fetchUserProfile = useCallback(async (userObj: User): Promise<UserProfile> => {
+  const fetchUserProfile = useCallback(async (userObj: AuthUser): Promise<UserProfile> => {
     const meta = userObj.user_metadata || {};
     const defaultName =
+      userObj.displayName ||
       meta.name ||
       meta.full_name ||
       userObj.email?.split('@')[0] ||
       'Player';
-    const defaultPhoto = meta.avatar_url || meta.picture || '';
+    const defaultPhoto = userObj.photoURL || meta.avatar_url || meta.picture || '';
 
-    // Check localStorage cache
     let localProfile: Partial<UserProfile> = {};
     try {
       const raw =
         localStorage.getItem(`kapl_profile_${userObj.id}`) ||
         (userObj.email ? localStorage.getItem(`kapl_profile_${userObj.email.toLowerCase()}`) : null);
       if (raw) localProfile = JSON.parse(raw);
-    } catch {}
+    } catch {
+      // Ignore localStorage parsing errors
+    }
 
     let dbPlayer: any = null;
     try {
-      const { data: privData } = await supabase.rpc('get_my_private_player_profile');
-      if (privData) {
-        dbPlayer = privData;
-      } else if (localProfile.playerId) {
-        const { data } = await supabase
-          .from('players')
-          .select('id, name, photo_url, role, batting_style, bowling_style, tournament_id, team_id, jersey_number, base_price, sold_price, auction_status, created_at, updated_at')
-          .eq('id', localProfile.playerId)
-          .maybeSingle();
-        if (data) dbPlayer = data;
+      if (localProfile.playerId) {
+        const directPlayerSnap = await getDoc(doc(firestore, 'players', localProfile.playerId));
+        if (directPlayerSnap.exists()) {
+          dbPlayer = { id: directPlayerSnap.id, ...directPlayerSnap.data() };
+        }
+      }
+      if (!dbPlayer && userObj.id) {
+        const playerQuerySnap = await getDocs(
+          query(collection(firestore, 'players'), where('user_id', '==', userObj.id))
+        );
+        if (!playerQuerySnap.empty) {
+          const firstDoc = playerQuerySnap.docs[0];
+          dbPlayer = { id: firstDoc.id, ...firstDoc.data() };
+        }
       }
     } catch (e) {
-      console.warn('Could not query players table for user profile:', e);
+      console.warn('Could not query Firestore players collection for user profile:', e);
     }
 
-    // If authenticated user does not have a database player record, create it now!
     if (!dbPlayer && isValidUuid(userObj.id)) {
       try {
-        const genId = localProfile.playerId || `p_u_${userObj.id.replace(/-/g, '').slice(0, 10)}`;
+        const genId = localProfile.playerId || `p_u_${userObj.id.replace(/[^a-zA-Z0-9]/g, '').slice(0, 10)}`;
         const pTournament = localProfile.tournamentId || meta.tournament_id || 'kapl-3-mens';
         const pRole = localProfile.role || meta.role || 'all_rounder';
         const pName = localProfile.name || defaultName;
-        
-        const { error: insErr } = await supabase.from('players').insert({
-          id: genId,
-          user_id: userObj.id,
-          name: pName,
-          photo_url: localProfile.photoUrl || defaultPhoto || null,
-          role: pRole,
-          batting_style: localProfile.battingStyle || meta.batting_style || 'Right-hand bat',
-          bowling_style: localProfile.bowlingStyle || meta.bowling_style || 'Right-arm medium',
-          jersey_number: localProfile.jerseyNumber ? Number(localProfile.jerseyNumber) : (meta.jersey_number ? Number(meta.jersey_number) : null),
-          mobile_number: localProfile.mobileNumber || meta.phone || null,
-          tournament_id: pTournament,
-          base_price: 100,
-          auction_status: 'pending',
-        });
+        const pGender = localProfile.gender || meta.gender || (pTournament === 'kapl-3-womens' ? 'female' : 'male');
+        const pAgeGroup = localProfile.ageGroup || meta.ageGroup || inferAgeGroup(pTournament, pGender);
+        const now = new Date().toISOString();
 
-        if (insErr && (insErr.message?.toLowerCase().includes('foreign key') || insErr.code === '23503')) {
-          await supabase.from('players').insert({
+        await setDoc(
+          doc(firestore, 'players', genId),
+          stripUndefined({
             id: genId,
-            user_id: null,
+            user_id: userObj.id,
             name: pName,
             photo_url: localProfile.photoUrl || defaultPhoto || null,
             role: pRole,
             batting_style: localProfile.battingStyle || meta.batting_style || 'Right-hand bat',
             bowling_style: localProfile.bowlingStyle || meta.bowling_style || 'Right-arm medium',
-            jersey_number: localProfile.jerseyNumber ? Number(localProfile.jerseyNumber) : (meta.jersey_number ? Number(meta.jersey_number) : null),
+            jersey_number: localProfile.jerseyNumber
+              ? Number(localProfile.jerseyNumber)
+              : meta.jersey_number
+              ? Number(meta.jersey_number)
+              : null,
             mobile_number: localProfile.mobileNumber || meta.phone || null,
             tournament_id: pTournament,
+            gender: pGender,
+            age_group: pAgeGroup,
             base_price: 100,
             auction_status: 'pending',
-          });
-        }
+            created_at: now,
+            updated_at: now,
+          }),
+          { merge: true }
+        );
       } catch (e) {
-        console.warn('Auto player sync on fetchUserProfile exception:', e);
+        console.warn('Auto player sync on fetchUserProfile notice:', e);
       }
     }
 
-    const merged: UserProfile = {
+    const resolvedTournament = dbPlayer?.tournament_id || localProfile.tournamentId || meta.tournament_id || 'kapl-3-mens';
+    const resolvedGender = dbPlayer?.gender || localProfile.gender || meta.gender || (resolvedTournament === 'kapl-3-womens' ? 'female' : 'male');
+    const resolvedAgeGroup =
+      dbPlayer?.age_group ||
+      dbPlayer?.ageGroup ||
+      localProfile.ageGroup ||
+      meta.ageGroup ||
+      inferAgeGroup(resolvedTournament, resolvedGender);
+
+    return {
       name: dbPlayer?.name || localProfile.name || defaultName,
       email: userObj.email || '',
       photoUrl: dbPlayer?.photo_url || localProfile.photoUrl || defaultPhoto,
       role: dbPlayer?.role || localProfile.role || meta.role || 'all_rounder',
       battingStyle: dbPlayer?.batting_style || localProfile.battingStyle || meta.batting_style || 'Right-hand bat',
       bowlingStyle: dbPlayer?.bowling_style || localProfile.bowlingStyle || meta.bowling_style || 'Right-arm medium',
-      jerseyNumber: dbPlayer?.jersey_number ?? localProfile.jerseyNumber ?? (meta.jersey_number !== undefined && meta.jersey_number !== null ? Number(meta.jersey_number) : null),
+      jerseyNumber:
+        dbPlayer?.jersey_number ??
+        localProfile.jerseyNumber ??
+        (meta.jersey_number !== undefined && meta.jersey_number !== null ? Number(meta.jersey_number) : null),
       mobileNumber: dbPlayer?.mobile_number ?? localProfile.mobileNumber ?? meta.phone ?? null,
       bio: localProfile.bio || meta.bio || '',
-      tournamentId: dbPlayer?.tournament_id || localProfile.tournamentId || meta.tournament_id || 'kapl-3-mens',
+      tournamentId: resolvedTournament,
       playerId: dbPlayer?.id || localProfile.playerId || null,
-      gender: localProfile.gender || meta.gender || (meta.tournament_id === 'kapl-3-womens' ? 'female' : 'male'),
+      gender: resolvedGender,
+      ageGroup: resolvedAgeGroup,
       experience: localProfile.experience || meta.experience || 'new',
       previousTeam: localProfile.previousTeam || meta.previous_team || '',
       pastAchievements: localProfile.pastAchievements || meta.past_achievements || '',
     };
-
-    return merged;
   }, []);
 
   const fetchUserRole = useCallback(async (userId: string, userEmail?: string | null): Promise<UserRole> => {
     const cleanEmail = (userEmail || '').toLowerCase().trim();
-    // Rohit Doshi is permanent super admin
-    if (cleanEmail === 'rohit.doshi2007@gmail.com') {
+    if (cleanEmail === SUPER_ADMIN_EMAIL) {
       return 'admin';
     }
 
-    // Check pre-assigned role by email in localStorage
+    // Check pre-assigned role in localStorage
     if (cleanEmail) {
       try {
         const storedRoles = JSON.parse(localStorage.getItem('kapl_email_roles') || '{}');
-        const assignedRole = storedRoles[cleanEmail];
-        if (assignedRole) {
-          return assignedRole as UserRole;
+        if (storedRoles[cleanEmail]) {
+          return storedRoles[cleanEmail] as UserRole;
         }
-
-        // Check rich role assignments
         const assignments = JSON.parse(localStorage.getItem('kapl_role_assignments') || '{}');
         if (assignments[cleanEmail]?.role) {
           return assignments[cleanEmail].role as UserRole;
         }
-
-        // Check if assigned as owner in team metadata
         const metaMap = JSON.parse(localStorage.getItem('kapl_team_metadata') || '{}');
         for (const tId of Object.keys(metaMap)) {
-          const meta = metaMap[tId];
-          if (meta?.ownerEmail && String(meta.ownerEmail).toLowerCase().trim() === cleanEmail) {
+          if (metaMap[tId]?.ownerEmail && String(metaMap[tId].ownerEmail).toLowerCase().trim() === cleanEmail) {
             return 'owner';
           }
         }
-      } catch (e) {}
+      } catch {
+        // Ignore storage error
+      }
     }
 
     try {
-      if (isValidUuid(userId)) {
-        const { data, error } = await supabase
-          .from('user_roles')
-          .select('role')
-          .eq('user_id', userId);
-
-        if (!error && data && data.length > 0) {
-          const roles = data.map(r => r.role);
-          if (roles.includes('admin')) return 'admin';
-          if (roles.includes('co_admin')) return 'co_admin';
-          if (roles.includes('primary_scorer')) return 'primary_scorer';
-          if (roles.includes('secondary_scorer')) return 'secondary_scorer';
-          if (roles.includes('owner')) return 'owner';
-          if (roles.includes('captain')) return 'captain';
-          if (roles.includes('player')) return 'player';
-        }
+      const firestoreRole = await lookupFirestoreRoleByEmailOrUid(userId, cleanEmail);
+      if (firestoreRole) {
+        return firestoreRole;
       }
 
-      // Check Supabase teams table so Team Owner assignments by email or user UUID work across devices
-      if (cleanEmail || isValidUuid(userId)) {
-        const { data: teamRows } = await supabase
-          .from('teams')
-          .select('id, owner_email, owner_user_id');
-
-        if (teamRows && teamRows.length > 0) {
-          const ownsTeam = teamRows.some((t) => {
-            const matchesEmail = cleanEmail && (t.owner_email || '').toLowerCase().trim() === cleanEmail;
-            const matchesUuid = isValidUuid(userId) && t.owner_user_id === userId;
-            return Boolean(matchesEmail || matchesUuid);
-          });
-          if (ownsTeam) return 'owner';
-        }
+      // Check Firestore teams collection so Team Owner assignments sync across devices
+      if (cleanEmail) {
+        const byEmailSnap = await getDocs(
+          query(collection(firestore, 'teams'), where('owner_email', '==', cleanEmail))
+        );
+        if (!byEmailSnap.empty) return 'owner';
+      }
+      if (isValidUuid(userId)) {
+        const byUidSnap = await getDocs(
+          query(collection(firestore, 'teams'), where('owner_user_id', '==', userId))
+        );
+        if (!byUidSnap.empty) return 'owner';
       }
 
       return 'player';
     } catch (err) {
       console.error('Error in fetchUserRole:', err);
-      return isValidUuid(userId) ? null : 'player';
+      return 'player';
     }
   }, []);
 
@@ -465,790 +551,671 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, [user, fetchUserRole, fetchUserProfile]);
 
-  const updateProfile = useCallback(async (updates: Partial<UserProfile>): Promise<{ error: Error | null }> => {
-    if (!user) {
-      return { error: new Error('You must be signed in to update your profile.') };
-    }
-
-    try {
-      const current = profile || await fetchUserProfile(user);
-      const updated: UserProfile = {
-        name: updates.name?.trim() || current.name || user.email?.split('@')[0] || 'Player',
-        email: user.email || '',
-        photoUrl: updates.photoUrl !== undefined ? updates.photoUrl : (current.photoUrl || ''),
-        role: updates.role || current.role || 'all_rounder',
-        battingStyle: updates.battingStyle || current.battingStyle || 'Right-hand bat',
-        bowlingStyle: updates.bowlingStyle || current.bowlingStyle || 'Right-arm medium',
-        jerseyNumber: updates.jerseyNumber !== undefined ? updates.jerseyNumber : current.jerseyNumber,
-        mobileNumber: updates.mobileNumber !== undefined ? updates.mobileNumber : current.mobileNumber,
-        bio: updates.bio !== undefined ? updates.bio : current.bio,
-        tournamentId: updates.tournamentId || current.tournamentId || 'kapl-3-mens',
-        playerId: current.playerId,
-      };
-
-      // 1. Update Supabase Auth metadata
-      try {
-        await supabase.auth.updateUser({
-          data: {
-            name: updated.name,
-            avatar_url: updated.photoUrl,
-            phone: updated.mobileNumber,
-          },
-        });
-      } catch (e) {
-        console.warn('Could not update user metadata:', e);
+  const updateProfile = useCallback(
+    async (updates: Partial<UserProfile>): Promise<{ error: Error | null }> => {
+      if (!user) {
+        return { error: new Error('You must be signed in to update your profile.') };
       }
 
-      // 2. Persist to localStorage
       try {
-        localStorage.setItem(`kapl_profile_${user.id}`, JSON.stringify(updated));
-        if (user.email) {
-          localStorage.setItem(`kapl_profile_${user.email.toLowerCase()}`, JSON.stringify(updated));
-        }
-      } catch (e) {
-        console.warn('Could not save profile to localStorage:', e);
-      }
+        const current = profile || (await fetchUserProfile(user));
+        const nextTournamentId = updates.tournamentId || current.tournamentId || 'kapl-3-mens';
+        const nextGender = updates.gender || current.gender || (nextTournamentId === 'kapl-3-womens' ? 'female' : 'male');
+        const nextAgeGroup = updates.ageGroup || current.ageGroup || inferAgeGroup(nextTournamentId, nextGender);
 
-      // 3. Sync with database players table
-      try {
-        const safeUserId = isValidUuid(user.id) ? user.id : null;
-        let existingPlayer: any = null;
-        const targetPlayerId = current.playerId || (user.id ? `p_u_${user.id.replace(/[^a-zA-Z0-9]/g, '').slice(0, 8)}` : null);
-
-        if (targetPlayerId) {
-          const { data } = await supabase
-            .from('players')
-            .select('id')
-            .eq('id', targetPlayerId)
-            .maybeSingle();
-          existingPlayer = data;
-        }
-
-        if (existingPlayer) {
-          await supabase
-            .from('players')
-            .update({
-              name: updated.name,
-              photo_url: updated.photoUrl || null,
-              role: updated.role,
-              batting_style: updated.battingStyle || null,
-              bowling_style: updated.bowlingStyle || null,
-              jersey_number: updated.jerseyNumber ? Number(updated.jerseyNumber) : null,
-              mobile_number: updated.mobileNumber || null,
-              tournament_id: updated.tournamentId || 'kapl-3-mens',
-              updated_at: new Date().toISOString(),
-            })
-            .eq('id', existingPlayer.id);
-          updated.playerId = existingPlayer.id;
-        } else if (targetPlayerId) {
-          const { error: insErr } = await supabase
-            .from('players')
-            .insert({
-              id: targetPlayerId,
-              user_id: safeUserId,
-              name: updated.name,
-              photo_url: updated.photoUrl || null,
-              role: updated.role,
-              batting_style: updated.battingStyle || null,
-              bowling_style: updated.bowlingStyle || null,
-              jersey_number: updated.jerseyNumber ? Number(updated.jerseyNumber) : null,
-              mobile_number: updated.mobileNumber || null,
-              tournament_id: updated.tournamentId || 'kapl-3-mens',
-              base_price: 100,
-              auction_status: 'pending',
-            });
-          if (insErr && (insErr.message?.toLowerCase().includes('foreign key') || insErr.code === '23503')) {
-            await supabase
-              .from('players')
-              .insert({
-                id: targetPlayerId,
-                user_id: null,
-                name: updated.name,
-                photo_url: updated.photoUrl || null,
-                role: updated.role,
-                batting_style: updated.battingStyle || null,
-                bowling_style: updated.bowlingStyle || null,
-                jersey_number: updated.jerseyNumber ? Number(updated.jerseyNumber) : null,
-                mobile_number: updated.mobileNumber || null,
-                tournament_id: updated.tournamentId || 'kapl-3-mens',
-                base_price: 100,
-                auction_status: 'pending',
-              });
-          }
-          updated.playerId = targetPlayerId;
-        }
-
-        // Look up existing player record in kapl_registered_players to preserve team/sold states
-        let existingAuctionStatus: any = 'pending';
-        let existingTeamId: string | null = null;
-        let existingSoldPrice: number | null = null;
-        try {
-          const regRaw = localStorage.getItem('kapl_registered_players');
-          if (regRaw) {
-            const regList: PlayerRecord[] = JSON.parse(regRaw);
-            const found = regList.find(p => p.id === targetPlayerId || (p.userId && p.userId === user.id));
-            if (found) {
-              existingAuctionStatus = found.auctionStatus || 'pending';
-              existingTeamId = found.teamId || null;
-              existingSoldPrice = found.soldPrice || null;
-            }
-          }
-        } catch {}
-
-        const finalPlayerId = updated.playerId || targetPlayerId || `p_u_${user.id.slice(0, 8)}`;
-        const updatedRecord: PlayerRecord = {
-          id: finalPlayerId,
-          tournamentId: updated.tournamentId || 'kapl-3-mens',
-          teamId: existingTeamId,
-          userId: user.id,
-          name: updated.name,
-          role: (updated.role as PlayerRole) || 'all_rounder',
-          battingStyle: updated.battingStyle || 'Right-hand bat',
-          bowlingStyle: updated.bowlingStyle || 'Right-arm medium',
-          photoUrl: updated.photoUrl || null,
-          basePrice: 100,
-          soldPrice: existingSoldPrice,
-          auctionStatus: existingAuctionStatus,
-          jerseyNumber: updated.jerseyNumber ? Number(updated.jerseyNumber) : null,
-          mobileNumber: updated.mobileNumber || null,
-          updatedAt: new Date().toISOString(),
+        const updated: UserProfile = {
+          name: updates.name?.trim() || current.name || user.email?.split('@')[0] || 'Player',
+          email: user.email || '',
+          photoUrl: updates.photoUrl !== undefined ? updates.photoUrl : current.photoUrl || '',
+          role: updates.role || current.role || 'all_rounder',
+          battingStyle: updates.battingStyle || current.battingStyle || 'Right-hand bat',
+          bowlingStyle: updates.bowlingStyle || current.bowlingStyle || 'Right-arm medium',
+          jerseyNumber: updates.jerseyNumber !== undefined ? updates.jerseyNumber : current.jerseyNumber,
+          mobileNumber: updates.mobileNumber !== undefined ? updates.mobileNumber : current.mobileNumber,
+          bio: updates.bio !== undefined ? updates.bio : current.bio,
+          tournamentId: nextTournamentId,
+          playerId: current.playerId,
+          gender: nextGender,
+          ageGroup: nextAgeGroup,
+          experience: updates.experience || current.experience,
+          previousTeam: updates.previousTeam ?? current.previousTeam,
+          pastAchievements: updates.pastAchievements ?? current.pastAchievements,
         };
 
-        saveToPlayerVault({ ...updatedRecord, email: user.email || '' });
-        syncPlayerToAuctionAndTournament(updatedRecord);
-      } catch (dbErr) {
-        console.warn('Non-fatal error syncing player record with database:', dbErr);
-      }
+        // 1. Update Firebase Auth profile metadata
+        if (auth.currentUser) {
+          try {
+            await firebaseUpdateProfile(auth.currentUser, {
+              displayName: updated.name,
+              photoURL: updated.photoUrl || null,
+            });
+          } catch (e) {
+            console.warn('Could not update Firebase Auth profile metadata:', e);
+          }
+        }
 
-      setProfile(updated);
-      return { error: null };
-    } catch (err: any) {
-      console.error('Error in updateProfile:', err);
-      return { error: new Error(err.message || 'Failed to update profile') };
-    }
-  }, [user, profile, fetchUserProfile]);
+        // 2. Persist to localStorage
+        try {
+          localStorage.setItem(`kapl_profile_${user.id}`, JSON.stringify(updated));
+          if (user.email) {
+            localStorage.setItem(`kapl_profile_${user.email.toLowerCase()}`, JSON.stringify(updated));
+          }
+        } catch (e) {
+          console.warn('Could not save profile to localStorage:', e);
+        }
+
+        // 3. Sync with Firestore players collection
+        try {
+          const targetPlayerId =
+            current.playerId || (user.id ? `p_u_${user.id.replace(/[^a-zA-Z0-9]/g, '').slice(0, 10)}` : null);
+
+          if (targetPlayerId) {
+            const playerDocRef = doc(firestore, 'players', targetPlayerId);
+            const existingSnap = await getDoc(playerDocRef);
+            const now = new Date().toISOString();
+
+            if (existingSnap.exists()) {
+              await updateDoc(
+                playerDocRef,
+                stripUndefined({
+                  name: updated.name,
+                  photo_url: updated.photoUrl || null,
+                  role: updated.role,
+                  batting_style: updated.battingStyle || null,
+                  bowling_style: updated.bowlingStyle || null,
+                  jersey_number: updated.jerseyNumber ? Number(updated.jerseyNumber) : null,
+                  mobile_number: updated.mobileNumber || null,
+                  tournament_id: nextTournamentId,
+                  gender: nextGender,
+                  age_group: nextAgeGroup,
+                  updated_at: now,
+                })
+              );
+            } else {
+              await setDoc(
+                playerDocRef,
+                stripUndefined({
+                  id: targetPlayerId,
+                  user_id: user.id,
+                  name: updated.name,
+                  photo_url: updated.photoUrl || null,
+                  role: updated.role,
+                  batting_style: updated.battingStyle || null,
+                  bowling_style: updated.bowlingStyle || null,
+                  jersey_number: updated.jerseyNumber ? Number(updated.jerseyNumber) : null,
+                  mobile_number: updated.mobileNumber || null,
+                  tournament_id: nextTournamentId,
+                  gender: nextGender,
+                  age_group: nextAgeGroup,
+                  base_price: 100,
+                  auction_status: 'pending',
+                  created_at: now,
+                  updated_at: now,
+                }),
+                { merge: true }
+              );
+            }
+            updated.playerId = targetPlayerId;
+          }
+
+          let existingAuctionStatus: any = 'pending';
+          let existingTeamId: string | null = null;
+          let existingSoldPrice: number | null = null;
+          try {
+            const regRaw = localStorage.getItem('kapl_registered_players');
+            if (regRaw) {
+              const regList: PlayerRecord[] = JSON.parse(regRaw);
+              const found = regList.find((p) => p.id === targetPlayerId || (p.userId && p.userId === user.id));
+              if (found) {
+                existingAuctionStatus = found.auctionStatus || 'pending';
+                existingTeamId = found.teamId || null;
+                existingSoldPrice = found.soldPrice || null;
+              }
+            }
+          } catch {
+            // Ignore local cache miss
+          }
+
+          const finalPlayerId = updated.playerId || targetPlayerId || `p_u_${user.id.slice(0, 8)}`;
+          const updatedRecord: PlayerRecord = {
+            id: finalPlayerId,
+            tournamentId: nextTournamentId,
+            teamId: existingTeamId,
+            userId: user.id,
+            name: updated.name,
+            role: (updated.role as PlayerRole) || 'all_rounder',
+            battingStyle: updated.battingStyle || 'Right-hand bat',
+            bowlingStyle: updated.bowlingStyle || 'Right-arm medium',
+            photoUrl: updated.photoUrl || null,
+            basePrice: 100,
+            soldPrice: existingSoldPrice,
+            auctionStatus: existingAuctionStatus,
+            jerseyNumber: updated.jerseyNumber ? Number(updated.jerseyNumber) : null,
+            mobileNumber: updated.mobileNumber || null,
+            gender: nextGender,
+            ageGroup: nextAgeGroup,
+            updatedAt: new Date().toISOString(),
+          };
+
+          saveToPlayerVault({ ...updatedRecord, email: user.email || '' });
+          await syncPlayerToAuctionAndTournament(updatedRecord);
+        } catch (dbErr) {
+          console.warn('Non-fatal error syncing player record with Firestore:', dbErr);
+        }
+
+        setProfile(updated);
+        return { error: null };
+      } catch (err: any) {
+        console.error('Error in updateProfile:', err);
+        return { error: new Error(err?.message || 'Failed to update profile') };
+      }
+    },
+    [user, profile, fetchUserProfile]
+  );
 
   useEffect(() => {
     let isMounted = true;
 
-    // Safety timeout: Never stay stuck on loading for more than 1.5s
     const safetyTimer = setTimeout(() => {
-      if (isMounted) {
-        setIsLoading(false);
-      }
-    }, 1500);
+      if (isMounted) setIsLoading(false);
+    }, 1800);
 
-    const checkSession = async () => {
-      try {
-        const { data: { session: supaSession } } = await supabase.auth.getSession();
-        if (!isMounted) return;
-
-        if (!supaSession?.user) {
-          try {
-            localStorage.removeItem('kapl_active_session');
-            localStorage.removeItem('kapl_active_user');
-          } catch {}
-        }
-
-        const effectiveSession = supaSession ?? null;
-        setSession(effectiveSession);
-        setUser(effectiveSession?.user ?? null);
-
-        if (effectiveSession?.user) {
-          const cleanEmail = (effectiveSession.user.email || '').toLowerCase().trim();
-          if (cleanEmail === 'rohit.doshi2007@gmail.com') {
-            setUserRole('admin');
-          }
-          const [role, prof] = await Promise.all([
-            fetchUserRole(effectiveSession.user.id, effectiveSession.user.email),
-            fetchUserProfile(effectiveSession.user),
-          ]);
-          if (isMounted) {
-            setUserRole(cleanEmail === 'rohit.doshi2007@gmail.com' ? 'admin' : role);
-            setProfile(prof);
-            setIsLoading(false);
-          }
-        } else {
-          if (isMounted) {
-            setUserRole(null);
-            setProfile(null);
-            setIsLoading(false);
-          }
-        }
-      } catch (err) {
-        console.warn('Session check error, resolving loading:', err);
-        if (isMounted) setIsLoading(false);
-      }
-    };
-
-    checkSession();
-
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(async (_event, session) => {
+    const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
       if (!isMounted) return;
-      if (session) {
-        try {
-          localStorage.setItem('kapl_active_session', JSON.stringify(session));
-          localStorage.setItem('kapl_active_user', JSON.stringify(session.user));
-        } catch {}
-      }
-      setSession(session);
-      setUser(session?.user ?? null);
-      if (session?.user) {
-        const cleanEmail = (session.user.email || '').toLowerCase().trim();
-        if (cleanEmail === 'rohit.doshi2007@gmail.com') {
-          setUserRole('admin');
-        }
-        try {
-          const [role, prof] = await Promise.all([
-            fetchUserRole(session.user.id, session.user.email),
-            fetchUserProfile(session.user),
-          ]);
-          if (isMounted) {
-            setUserRole(cleanEmail === 'rohit.doshi2007@gmail.com' ? 'admin' : role);
-            setProfile(prof);
-            setIsLoading(false);
-          }
-        } catch {
-          if (isMounted) setIsLoading(false);
-        }
-      } else {
+      clearTimeout(safetyTimer);
+
+      if (!fbUser) {
         try {
           localStorage.removeItem('kapl_active_session');
           localStorage.removeItem('kapl_active_user');
-        } catch {}
-        if (isMounted) {
-          setUserRole(null);
-          setProfile(null);
-          setIsLoading(false);
+        } catch {
+          // Ignore storage error
         }
+        setSession(null);
+        setUser(null);
+        setUserRole(null);
+        setProfile(null);
+        setIsLoading(false);
+        return;
+      }
+
+      const authUser = toAuthUser(fbUser);
+      let token = '';
+      try {
+        token = await fbUser.getIdToken();
+      } catch {
+        // Ignore offline token fetch notice
+      }
+      const nextSession: AuthSession = { user: authUser, access_token: token };
+
+      try {
+        localStorage.setItem('kapl_active_session', JSON.stringify(nextSession));
+        localStorage.setItem('kapl_active_user', JSON.stringify(authUser));
+      } catch {
+        // Ignore storage error
+      }
+
+      if (!isMounted) return;
+      setSession(nextSession);
+      setUser(authUser);
+
+      const cleanEmail = (authUser.email || '').toLowerCase().trim();
+      if (cleanEmail === SUPER_ADMIN_EMAIL) {
+        setUserRole('admin');
+      }
+
+      try {
+        const [role, prof] = await Promise.all([
+          fetchUserRole(authUser.id, authUser.email),
+          fetchUserProfile(authUser),
+        ]);
+        if (isMounted) {
+          setUserRole(cleanEmail === SUPER_ADMIN_EMAIL ? 'admin' : role);
+          setProfile(prof);
+        }
+      } catch (err) {
+        console.warn('Error hydrating Firebase user role/profile:', err);
+      } finally {
+        if (isMounted) setIsLoading(false);
       }
     });
 
     return () => {
       isMounted = false;
       clearTimeout(safetyTimer);
-      subscription.unsubscribe();
+      unsubscribe();
     };
   }, [fetchUserRole, fetchUserProfile]);
 
-  const signInWithPassword = useCallback(async (email: string, password: string) => {
-    const cleanEmail = email.toLowerCase().trim();
+  const signInWithPassword = useCallback(
+    async (email: string, password: string) => {
+      const cleanEmail = email.toLowerCase().trim();
+      try {
+        const credential = await signInWithEmailAndPassword(auth, cleanEmail, password);
+        const authUser = toAuthUser(credential.user);
+        const token = await credential.user.getIdToken();
+        const nextSession: AuthSession = { user: authUser, access_token: token };
 
-    // 1. First attempt Supabase native sign in
-    let supaError: Error | null = null;
-    try {
-      const { data, error } = await supabase.auth.signInWithPassword({
-        email: cleanEmail,
-        password,
-      });
-
-      if (!error && data?.session) {
-        setSession(data.session);
-        setUser(data.user);
+        setSession(nextSession);
+        setUser(authUser);
         try {
-          localStorage.setItem('kapl_active_session', JSON.stringify(data.session));
-          localStorage.setItem('kapl_active_user', JSON.stringify(data.user));
-        } catch {}
+          localStorage.setItem('kapl_active_session', JSON.stringify(nextSession));
+          localStorage.setItem('kapl_active_user', JSON.stringify(authUser));
+        } catch {
+          // Ignore storage error
+        }
+
         const [role, prof] = await Promise.all([
-          fetchUserRole(data.user.id, cleanEmail),
-          fetchUserProfile(data.user),
+          fetchUserRole(authUser.id, cleanEmail),
+          fetchUserProfile(authUser),
         ]);
-        setUserRole(role);
+        setUserRole(cleanEmail === SUPER_ADMIN_EMAIL ? 'admin' : role);
         setProfile(prof);
         return { error: null };
+      } catch (err) {
+        return { error: mapFirebaseAuthError(err, 'Sign in failed') };
       }
+    },
+    [fetchUserRole, fetchUserProfile]
+  );
 
-      supaError = error ? new Error(error.message) : new Error('No active Supabase session returned. Check Email confirmation or credentials.');
-    } catch (e: any) {
-      supaError = e instanceof Error ? e : new Error(String(e?.message || 'Sign in failed'));
-    }
+  const signUp = useCallback(
+    async (email: string, password: string, metadataOrRole?: string | SignUpMetadata) => {
+      const meta: SignUpMetadata =
+        typeof metadataOrRole === 'string'
+          ? { name: email.split('@')[0], role: metadataOrRole }
+          : metadataOrRole || { name: email.split('@')[0] };
 
-    return { error: supaError };
-  }, [fetchUserRole, fetchUserProfile]);
+      const cleanEmail = email.toLowerCase().trim();
+      const effectiveRole = meta.role || 'all_rounder';
+      const effectiveAccountType = meta.accountType || 'player';
 
-  const signUp = useCallback(async (
-    email: string,
-    password: string,
-    metadataOrRole?: string | SignUpMetadata
-  ) => {
-    const meta: SignUpMetadata = typeof metadataOrRole === 'string'
-      ? { name: email.split('@')[0], role: metadataOrRole }
-      : (metadataOrRole || { name: email.split('@')[0] });
-
-    const cleanEmail = email.toLowerCase().trim();
-    const effectiveRole = meta.role || 'all_rounder';
-    const effectiveAccountType = meta.accountType || (meta.role ? 'player' : 'player');
-
-    // 1. Attempt Supabase Auth creation in background (email confirmation disabled)
-    let supaUser: User | null = null;
-    let supaSession: Session | null = null;
-
-    try {
-      const { data, error } = await supabase.auth.signUp({
-        email: cleanEmail,
-        password,
-        options: {
-          data: {
-            name: meta.name,
-            full_name: meta.name,
-            phone: meta.mobileNumber || null,
-            desired_role: effectiveAccountType,
-            account_type: effectiveAccountType,
-            role: effectiveRole,
-            batting_style: meta.battingStyle || 'Right-hand bat',
-            bowling_style: meta.bowlingStyle || 'Right-arm medium',
-            jersey_number: meta.jerseyNumber ?? null,
-            tournament_id: meta.tournamentId || 'kapl-3-mens',
-            gender: meta.gender || (meta.tournamentId === 'kapl-3-womens' ? 'female' : 'male'),
-            experience: meta.experience || 'new',
-            previous_team: meta.previousTeam || '',
-            past_achievements: meta.pastAchievements || '',
-            bio: meta.bio || '',
-          },
-        },
-      });
-
-      if (!error && data?.user) {
-        supaUser = data.user;
-        supaSession = data.session;
-      } else if (error) {
-        const msg = error.message.toLowerCase();
-        // Disregard email rate limit or mailer errors as email confirmation is intentionally removed
-        if (msg.includes('rate limit') || msg.includes('email_send') || msg.includes('mailer')) {
-          console.warn('Supabase mailer rate limit bypassed (email confirmation removed):', error.message);
-        } else if (msg.includes('already registered')) {
-          return { error: new Error('This email is already registered. Please sign in instead.') };
-        } else {
-          console.warn('Supabase auth notice:', error.message);
-        }
-      }
-    } catch (e: any) {
-      console.warn('Supabase signUp network notice:', e);
-    }
-
-    // 2. Build verified active user immediately without requiring email confirmation
-    const effectiveUserId = supaUser?.id || `u_${cleanEmail.replace(/[^a-zA-Z0-9]/g, '_')}`;
-    const generatedPlayerId = `p_u_${effectiveUserId.replace(/[^a-zA-Z0-9]/g, '').slice(0, 8)}`;
-    const safeDbUserId = isValidUuid(supaUser?.id) ? supaUser!.id : null;
-
-    const profileData: UserProfile = {
-      name: meta.name || cleanEmail.split('@')[0],
-      email: cleanEmail,
-      photoUrl: meta.photoUrl || '',
-      role: effectiveRole,
-      battingStyle: meta.battingStyle || 'Right-hand bat',
-      bowlingStyle: meta.bowlingStyle || 'Right-arm medium',
-      jerseyNumber: meta.jerseyNumber ?? null,
-      mobileNumber: meta.mobileNumber ?? null,
-      bio: meta.bio || '',
-      tournamentId: meta.tournamentId || 'kapl-3-mens',
-      playerId: generatedPlayerId,
-      gender: meta.gender || (meta.tournamentId === 'kapl-3-womens' ? 'female' : 'male'),
-      experience: meta.experience || 'new',
-      previousTeam: meta.previousTeam,
-      pastAchievements: meta.pastAchievements,
-    };
-
-    const activeUser: User = supaUser
-      ? ({
-          ...supaUser,
-          email_confirmed_at: supaUser.email_confirmed_at || new Date().toISOString(),
-          confirmed_at: (supaUser as any).confirmed_at || new Date().toISOString(),
-        } as User)
-      : ({
-          id: effectiveUserId,
-          app_metadata: { provider: 'email' },
-          user_metadata: {
-            name: meta.name,
-            full_name: meta.name,
-            phone: meta.mobileNumber || null,
-            desired_role: effectiveAccountType,
-            account_type: effectiveAccountType,
-            role: effectiveRole,
-            batting_style: meta.battingStyle || 'Right-hand bat',
-            bowling_style: meta.bowlingStyle || 'Right-arm medium',
-            jersey_number: meta.jerseyNumber ?? null,
-            tournament_id: meta.tournamentId || 'kapl-3-mens',
-            gender: meta.gender || (meta.tournamentId === 'kapl-3-womens' ? 'female' : 'male'),
-            experience: meta.experience || 'new',
-            previous_team: meta.previousTeam || '',
-            past_achievements: meta.pastAchievements || '',
-            bio: meta.bio || '',
-          },
-          aud: 'authenticated',
-          created_at: new Date().toISOString(),
-          email: cleanEmail,
-          email_confirmed_at: new Date().toISOString(),
-          phone: meta.mobileNumber || '',
-          role: 'authenticated',
-          updated_at: new Date().toISOString(),
-        } as User);
-
-    const activeSession: Session = supaSession || ({
-      access_token: `kapl_sess_${Date.now()}_${Math.random().toString(36).substring(2)}`,
-      refresh_token: `kapl_ref_${Date.now()}`,
-      expires_in: 3600 * 24 * 365,
-      expires_at: Math.floor(Date.now() / 1000) + 3600 * 24 * 365,
-      token_type: 'bearer',
-      user: activeUser,
-    } as Session);
-
-    // 3. Immediately persist profile and active session for zero-latency authentication
-    try {
-      localStorage.setItem(`kapl_profile_${activeUser.id}`, JSON.stringify(profileData));
-      localStorage.setItem(`kapl_profile_${cleanEmail}`, JSON.stringify(profileData));
-      localStorage.setItem('kapl_active_session', JSON.stringify(activeSession));
-      localStorage.setItem('kapl_active_user', JSON.stringify(activeUser));
-
-      const registeredAccounts = JSON.parse(localStorage.getItem('kapl_registered_accounts') || '{}');
-      registeredAccounts[cleanEmail] = {
-        id: activeUser.id,
-        email: cleanEmail,
-        password: password,
-        name: profileData.name,
-        role: effectiveAccountType,
-        profile: profileData,
-        registeredAt: new Date().toISOString(),
-      };
-      localStorage.setItem('kapl_registered_accounts', JSON.stringify(registeredAccounts));
-
-      if (effectiveAccountType === 'owner') {
-        const emailRoles = JSON.parse(localStorage.getItem('kapl_email_roles') || '{}');
-        emailRoles[cleanEmail] = 'owner';
-        localStorage.setItem('kapl_email_roles', JSON.stringify(emailRoles));
-      } else if (effectiveAccountType === 'captain') {
-        const emailRoles = JSON.parse(localStorage.getItem('kapl_email_roles') || '{}');
-        emailRoles[cleanEmail] = 'captain';
-        localStorage.setItem('kapl_email_roles', JSON.stringify(emailRoles));
-      }
-    } catch (e) {
-      console.warn('Could not store profile in localStorage:', e);
-    }
-
-    const roleToAssign = effectiveAccountType === 'owner'
-      ? 'owner'
-      : effectiveAccountType === 'captain'
-      ? 'captain'
-      : effectiveAccountType === 'spectator'
-      ? 'user'
-      : 'player';
-
-    if (supaUser?.id) {
       try {
-        await supabase
-          .from('user_roles')
-          .insert({ user_id: supaUser.id, role: roleToAssign as any });
-      } catch (e) {
-        console.warn('Could not assign role directly:', e);
-      }
-    }
+        const credential = await createUserWithEmailAndPassword(auth, cleanEmail, password);
+        const fbUser = credential.user;
 
-    const newPlayerRecord: PlayerRecord = {
-      id: generatedPlayerId,
-      tournamentId: 'all', // Entered into both tournaments
-      teamId: null,
-      userId: supaUser?.id || activeUser.id,
-      name: profileData.name,
-      role: (profileData.role as PlayerRole) || 'all_rounder',
-      battingStyle: profileData.battingStyle || 'Right-hand bat',
-      bowlingStyle: profileData.bowlingStyle || 'Right-arm medium',
-      photoUrl: profileData.photoUrl || null,
-      basePrice: 100,
-      soldPrice: null,
-      auctionStatus: 'pending',
-      jerseyNumber: profileData.jerseyNumber ? Number(profileData.jerseyNumber) : null,
-      mobileNumber: profileData.mobileNumber || null,
-      gender: profileData.gender || 'male',
-      experience: meta.experience || 'new',
-      previousTeam: meta.previousTeam,
-      pastAchievements: meta.pastAchievements,
-      bio: meta.bio,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    };
-
-    // Save permanently to unresettable player vault
-    saveToPlayerVault({
-      ...newPlayerRecord,
-      email: cleanEmail,
-      gender: profileData.gender,
-    });
-
-    if (effectiveAccountType === 'player' || effectiveAccountType === 'captain' || effectiveAccountType === 'user' || effectiveAccountType === 'spectator' || !effectiveAccountType) {
-      const dualTournaments = ['kapl-3-mens', 'kapl-3-womens'];
-      for (const tId of dualTournaments) {
-        const idForTourn = tId === 'kapl-3-womens' ? `${generatedPlayerId}_w` : generatedPlayerId;
-        // 1. Try atomic database RPC (bypasses RLS with SECURITY DEFINER)
         try {
-          await supabase.rpc('register_new_player', {
-            p_id: idForTourn,
-            p_user_id: safeDbUserId,
-            p_name: profileData.name,
-            p_role: profileData.role,
-            p_batting_style: profileData.battingStyle || 'Right-hand bat',
-            p_bowling_style: profileData.bowlingStyle || 'Right-arm medium',
-            p_jersey_number: profileData.jerseyNumber ? Number(profileData.jerseyNumber) : null,
-            p_mobile_number: profileData.mobileNumber || null,
-            p_photo_url: profileData.photoUrl || null,
-            p_tournament_id: tId,
-            p_base_price: 100,
+          await firebaseUpdateProfile(fbUser, {
+            displayName: meta.name || cleanEmail.split('@')[0],
+            photoURL: meta.photoUrl || null,
           });
-        } catch (rpcErr) {
-          console.warn(`register_new_player RPC notice (${tId}):`, rpcErr);
+        } catch {
+          // Non-fatal profile update error
         }
 
-        // 2. Direct database insert with resilient fallback
-        try {
-          const { error: insErr } = await supabase.from('players').insert({
-            id: idForTourn,
-            user_id: safeDbUserId,
-            name: profileData.name,
-            photo_url: profileData.photoUrl || null,
-            role: profileData.role,
-            batting_style: profileData.battingStyle || null,
-            bowling_style: profileData.bowlingStyle || null,
-            jersey_number: profileData.jerseyNumber ? Number(profileData.jerseyNumber) : null,
-            mobile_number: profileData.mobileNumber || null,
-            tournament_id: tId,
-            base_price: 100,
-            auction_status: 'pending',
-          });
+        const authUser = toAuthUser(fbUser);
+        const token = await fbUser.getIdToken();
+        const activeSession: AuthSession = { user: authUser, access_token: token };
+        const generatedPlayerId = `p_u_${authUser.id.replace(/[^a-zA-Z0-9]/g, '').slice(0, 10)}`;
+        const resolvedTournament = meta.tournamentId || 'kapl-3-mens';
+        const resolvedGender = meta.gender || (resolvedTournament === 'kapl-3-womens' ? 'female' : 'male');
+        const resolvedAgeGroup = meta.ageGroup || inferAgeGroup(resolvedTournament, resolvedGender);
 
-          if (insErr) {
-            if (insErr.message?.toLowerCase().includes('foreign key') || insErr.code === '23503') {
-              await supabase.from('players').insert({
-                id: idForTourn,
-                user_id: null,
-                name: profileData.name,
-                photo_url: profileData.photoUrl || null,
-                role: profileData.role,
-                batting_style: profileData.battingStyle || null,
-                bowling_style: profileData.bowlingStyle || null,
-                jersey_number: profileData.jerseyNumber ? Number(profileData.jerseyNumber) : null,
-                mobile_number: profileData.mobileNumber || null,
-                tournament_id: tId,
-                base_price: 100,
-                auction_status: 'pending',
-              });
-            } else if (insErr.code === '23505') {
-              await supabase.from('players').update({
-                name: profileData.name,
-                photo_url: profileData.photoUrl || null,
-                role: profileData.role,
-                batting_style: profileData.battingStyle || null,
-                bowling_style: profileData.bowlingStyle || null,
-                jersey_number: profileData.jerseyNumber ? Number(profileData.jerseyNumber) : null,
-                mobile_number: profileData.mobileNumber || null,
-                tournament_id: tId,
-              }).eq('id', idForTourn);
+        const profileData: UserProfile = {
+          name: meta.name || cleanEmail.split('@')[0],
+          email: cleanEmail,
+          photoUrl: meta.photoUrl || '',
+          role: effectiveRole,
+          battingStyle: meta.battingStyle || 'Right-hand bat',
+          bowlingStyle: meta.bowlingStyle || 'Right-arm medium',
+          jerseyNumber: meta.jerseyNumber ?? null,
+          mobileNumber: meta.mobileNumber ?? null,
+          bio: meta.bio || '',
+          tournamentId: resolvedTournament,
+          playerId: generatedPlayerId,
+          gender: resolvedGender,
+          ageGroup: resolvedAgeGroup,
+          experience: meta.experience || 'new',
+          previousTeam: meta.previousTeam,
+          pastAchievements: meta.pastAchievements,
+        };
+
+        // Determine safe role: honor pre-assigned Firestore/admin role, never allow self-escalation to admin/co_admin
+        const preAssignedRole = await lookupFirestoreRoleByEmailOrUid(authUser.id, cleanEmail);
+        const selfRequestedRole: UserRole =
+          cleanEmail === SUPER_ADMIN_EMAIL
+            ? 'admin'
+            : preAssignedRole
+            ? preAssignedRole
+            : effectiveAccountType === 'owner'
+            ? 'owner'
+            : effectiveAccountType === 'captain'
+            ? 'captain'
+            : effectiveAccountType === 'spectator'
+            ? 'user'
+            : 'player';
+
+        try {
+          localStorage.setItem(`kapl_profile_${authUser.id}`, JSON.stringify(profileData));
+          localStorage.setItem(`kapl_profile_${cleanEmail}`, JSON.stringify(profileData));
+          localStorage.setItem('kapl_active_session', JSON.stringify(activeSession));
+          localStorage.setItem('kapl_active_user', JSON.stringify(authUser));
+        } catch {
+          // Ignore storage error
+        }
+
+        try {
+          const now = new Date().toISOString();
+          await setDoc(
+            doc(firestore, 'user_roles', cleanEmail),
+            {
+              email: cleanEmail,
+              user_id: authUser.id,
+              role: selfRequestedRole,
+              updated_at: now,
+              created_at: now,
+            },
+            { merge: true }
+          );
+        } catch (roleErr) {
+          console.warn('Could not persist user_roles in Firestore:', roleErr);
+        }
+
+        if (
+          effectiveAccountType === 'player' ||
+          effectiveAccountType === 'captain' ||
+          effectiveAccountType === 'user' ||
+          effectiveAccountType === 'spectator' ||
+          !effectiveAccountType
+        ) {
+          const now = new Date().toISOString();
+          const newPlayerRecord: PlayerRecord = {
+            id: generatedPlayerId,
+            tournamentId: 'all',
+            teamId: null,
+            userId: authUser.id,
+            name: profileData.name,
+            role: (profileData.role as PlayerRole) || 'all_rounder',
+            battingStyle: profileData.battingStyle || 'Right-hand bat',
+            bowlingStyle: profileData.bowlingStyle || 'Right-arm medium',
+            photoUrl: profileData.photoUrl || null,
+            basePrice: 100,
+            soldPrice: null,
+            auctionStatus: 'pending',
+            jerseyNumber: profileData.jerseyNumber ? Number(profileData.jerseyNumber) : null,
+            mobileNumber: profileData.mobileNumber || null,
+            gender: resolvedGender,
+            ageGroup: resolvedAgeGroup,
+            experience: meta.experience || 'new',
+            previousTeam: meta.previousTeam,
+            pastAchievements: meta.pastAchievements,
+            bio: meta.bio,
+            createdAt: now,
+            updatedAt: now,
+          };
+
+          saveToPlayerVault({ ...newPlayerRecord, email: cleanEmail });
+
+          for (const tId of ['kapl-3-mens', 'kapl-3-womens']) {
+            const idForTourn = tId === 'kapl-3-womens' ? `${generatedPlayerId}_w` : generatedPlayerId;
+            const tournAgeGroup = meta.ageGroup || inferAgeGroup(tId, resolvedGender);
+            try {
+              await setDoc(
+                doc(firestore, 'players', idForTourn),
+                stripUndefined({
+                  id: idForTourn,
+                  user_id: authUser.id,
+                  name: profileData.name,
+                  photo_url: profileData.photoUrl || null,
+                  role: profileData.role,
+                  batting_style: profileData.battingStyle || null,
+                  bowling_style: profileData.bowlingStyle || null,
+                  jersey_number: profileData.jerseyNumber ? Number(profileData.jerseyNumber) : null,
+                  mobile_number: profileData.mobileNumber || null,
+                  tournament_id: tId,
+                  gender: resolvedGender,
+                  age_group: tournAgeGroup,
+                  base_price: 100,
+                  auction_status: 'pending',
+                  created_at: now,
+                  updated_at: now,
+                }),
+                { merge: true }
+              );
+            } catch (dbErr) {
+              console.warn(`Could not persist new player to Firestore (${tId}):`, dbErr);
             }
           }
-        } catch (dbErr) {
-          console.warn(`Could not insert new player into players table (${tId}):`, dbErr);
+
+          await syncPlayerToAuctionAndTournament(newPlayerRecord);
         }
+
+        setSession(activeSession);
+        setUser(authUser);
+        setProfile(profileData);
+        setUserRole(selfRequestedRole);
+        setIsLoading(false);
+
+        return { error: null };
+      } catch (err) {
+        return { error: mapFirebaseAuthError(err, 'Account creation failed') };
       }
-
-      // 3. Sync player to auction and directory across all roles and tabs
-      await syncPlayerToAuctionAndTournament(newPlayerRecord);
-    }
-
-    // Set state immediately - user is now 100% active and logged in
-    setSession(activeSession);
-    setUser(activeUser);
-    setProfile(profileData);
-    setUserRole(roleToAssign as any);
-    setIsLoading(false);
-
-    return { error: null };
-  }, []);
+    },
+    []
+  );
 
   const changePassword = useCallback(async (newPassword: string) => {
     if (!newPassword || newPassword.length < 8) {
       return { error: new Error('Password must be at least 8 characters') };
     }
-    const { error } = await supabase.auth.updateUser({ password: newPassword });
-    return { error: error ? new Error(error.message) : null };
+    if (!auth.currentUser) {
+      return { error: new Error('You must be signed in to update your password.') };
+    }
+    try {
+      await firebaseUpdatePassword(auth.currentUser, newPassword);
+      return { error: null };
+    } catch (err) {
+      return { error: mapFirebaseAuthError(err, 'Failed to update password') };
+    }
   }, []);
 
   const revokeUserRole = useCallback(async (userId: string, role?: UserRole) => {
     if (!isValidUuid(userId)) return { error: null };
     try {
-      const baseQuery = supabase
-        .from('user_roles')
-        .delete()
-        .eq('user_id', userId);
+      const uidSnap = await getDocs(
+        query(collection(firestore, 'user_roles'), where('user_id', '==', userId))
+      );
+      if (uidSnap.empty) return { error: null };
 
-      const { error } = role && role !== 'player' && role !== 'user'
-        ? await baseQuery.eq('role', role as any)
-        : await baseQuery.in('role', ['co_admin', 'owner', 'primary_scorer', 'secondary_scorer', 'captain'] as any);
-
-      return { error: error ? new Error(error.message) : null };
-    } catch (e: any) {
-      return { error: new Error(e.message || 'Failed to revoke role') };
-    }
-  }, []);
-
-  const assignUserRole = useCallback(async (userId: string, role: UserRole) => {
-    if (!isValidUuid(userId)) return { error: null };
-    if (!role || role === 'player' || role === 'user') {
-      return revokeUserRole(userId);
-    }
-    try {
-      const { data: existing, error: selErr } = await supabase
-        .from('user_roles')
-        .select('id, role')
-        .eq('user_id', userId);
-
-      if (selErr) {
-        return { error: new Error(selErr.message) };
-      }
-
-      if (existing && existing.some((r) => r.role === (role as any))) {
-        return { error: null };
-      }
-
-      // Remove stale elevated roles first to keep a single effective elevated role
-      await supabase
-        .from('user_roles')
-        .delete()
-        .eq('user_id', userId)
-        .in('role', ['co_admin', 'owner', 'primary_scorer', 'secondary_scorer', 'captain'] as any);
-
-      const { error } = await supabase
-        .from('user_roles')
-        .insert({ user_id: userId, role: role as any });
-      return { error: error ? new Error(error.message) : null };
-    } catch (e: any) {
-      return { error: new Error(e.message || 'Failed to assign role') };
-    }
-  }, [revokeUserRole]);
-
-  const assignRoleByEmail = useCallback(async (
-    email: string,
-    role: UserRole,
-    details?: { title?: string; teamName?: string; teamId?: string; assignedBy?: string; userId?: string }
-  ) => {
-    if (!email.trim() || !role) return { error: null };
-    try {
-      const cleanEmail = email.toLowerCase().trim();
-      const rpcRes = await syncRoleRpcByEmail('assign', cleanEmail, role, Boolean(session?.user));
-      if (rpcRes.error) return rpcRes;
-
-      const storedRoles = JSON.parse(localStorage.getItem('kapl_email_roles') || '{}');
-      storedRoles[cleanEmail] = role;
-      localStorage.setItem('kapl_email_roles', JSON.stringify(storedRoles));
-
-      const assignments = JSON.parse(localStorage.getItem('kapl_role_assignments') || '{}');
-      assignments[cleanEmail] = {
-        email: cleanEmail,
-        role,
-        title: details?.title,
-        teamName: details?.teamName,
-        teamId: details?.teamId,
-        userId: details?.userId,
-        assignedBy: details?.assignedBy || 'Rohit Doshi (Main Admin)',
-        assignedAt: new Date().toISOString(),
-      };
-      localStorage.setItem('kapl_role_assignments', JSON.stringify(assignments));
-
-      // If user currently signed in matches this email, immediately update active role
-      if (user && user.email && user.email.toLowerCase().trim() === cleanEmail) {
-        setUserRole(role);
+      const batch = writeBatch(firestore);
+      let hasChanges = false;
+      uidSnap.docs.forEach((d) => {
+        const docRole = d.data()?.role;
+        const matches =
+          role && role !== 'player' && role !== 'user'
+            ? docRole === role
+            : ELEVATED_ROLES.includes(docRole);
+        if (matches) {
+          batch.delete(d.ref);
+          hasChanges = true;
+        }
+      });
+      if (hasChanges) {
+        await batch.commit();
       }
       return { error: null };
     } catch (e: any) {
-      return { error: new Error(e.message || 'Failed to assign role by email') };
+      return { error: new Error(e?.message || 'Failed to revoke role') };
     }
-  }, [user, session]);
+  }, []);
 
-  const revokeRoleByEmail = useCallback(async (email: string, role?: UserRole) => {
-    const cleanEmail = email.toLowerCase().trim();
-    if (!cleanEmail) return { error: null };
-    try {
-      const storedRoles = JSON.parse(localStorage.getItem('kapl_email_roles') || '{}');
-      if (!role || storedRoles[cleanEmail] === role || role === 'owner' || role === 'co_admin') {
-        delete storedRoles[cleanEmail];
-        localStorage.setItem('kapl_email_roles', JSON.stringify(storedRoles));
+  const assignUserRole = useCallback(
+    async (userId: string, role: UserRole) => {
+      if (!isValidUuid(userId)) return { error: null };
+      if (!role || role === 'player' || role === 'user') {
+        return revokeUserRole(userId);
       }
+      try {
+        const existingSnap = await getDocs(
+          query(collection(firestore, 'user_roles'), where('user_id', '==', userId))
+        );
+        const now = new Date().toISOString();
 
-      const assignments = JSON.parse(localStorage.getItem('kapl_role_assignments') || '{}');
-      if (!role || assignments[cleanEmail]?.role === role || role === 'owner' || role === 'co_admin') {
-        delete assignments[cleanEmail];
-        localStorage.setItem('kapl_role_assignments', JSON.stringify(assignments));
-      }
-
-      if (!role || role === 'co_admin') {
-        const coAdmins = JSON.parse(localStorage.getItem('kapl_co_admins') || '[]');
-        if (Array.isArray(coAdmins)) {
-          const filtered = coAdmins.filter(
-            (c: any) => (c?.email || '').toLowerCase().trim() !== cleanEmail
+        if (!existingSnap.empty) {
+          const targetRef = existingSnap.docs[0].ref;
+          await setDoc(targetRef, { user_id: userId, role, updated_at: now }, { merge: true });
+        } else {
+          await setDoc(
+            doc(firestore, 'user_roles', userId),
+            { user_id: userId, role, created_at: now, updated_at: now },
+            { merge: true }
           );
-          localStorage.setItem('kapl_co_admins', JSON.stringify(filtered));
         }
+        return { error: null };
+      } catch (e: any) {
+        return { error: new Error(e?.message || 'Failed to assign role') };
       }
+    },
+    [revokeUserRole]
+  );
 
-      if (!role || role === 'owner') {
-        const metaMap = JSON.parse(localStorage.getItem('kapl_team_metadata') || '{}');
-        let metaChanged = false;
-        for (const tId of Object.keys(metaMap)) {
-          const meta = metaMap[tId];
-          if ((meta?.ownerEmail || '').toLowerCase().trim() === cleanEmail) {
-            metaMap[tId] = {
-              ...meta,
-              ownerName: null,
-              ownerEmail: null,
-              ownerUserId: null,
-            };
-            metaChanged = true;
-            localStorage.removeItem(`kapl_team_meta_${tId}`);
+  const assignRoleByEmail = useCallback(
+    async (
+      email: string,
+      role: UserRole,
+      details?: { title?: string; teamName?: string; teamId?: string; assignedBy?: string; userId?: string }
+    ) => {
+      if (!email.trim() || !role) return { error: null };
+      try {
+        const cleanEmail = email.toLowerCase().trim();
+        const now = new Date().toISOString();
+
+        await setDoc(
+          doc(firestore, 'user_roles', cleanEmail),
+          stripUndefined({
+            email: cleanEmail,
+            role,
+            user_id: details?.userId || null,
+            title: details?.title || null,
+            team_name: details?.teamName || null,
+            team_id: details?.teamId || null,
+            assigned_by: details?.assignedBy || 'Rohit Doshi (Main Admin)',
+            updated_at: now,
+            created_at: now,
+          }),
+          { merge: true }
+        );
+
+        const storedRoles = JSON.parse(localStorage.getItem('kapl_email_roles') || '{}');
+        storedRoles[cleanEmail] = role;
+        localStorage.setItem('kapl_email_roles', JSON.stringify(storedRoles));
+
+        const assignments = JSON.parse(localStorage.getItem('kapl_role_assignments') || '{}');
+        assignments[cleanEmail] = {
+          email: cleanEmail,
+          role,
+          title: details?.title,
+          teamName: details?.teamName,
+          teamId: details?.teamId,
+          userId: details?.userId,
+          assignedBy: details?.assignedBy || 'Rohit Doshi (Main Admin)',
+          assignedAt: now,
+        };
+        localStorage.setItem('kapl_role_assignments', JSON.stringify(assignments));
+
+        if (user && user.email && user.email.toLowerCase().trim() === cleanEmail) {
+          setUserRole(role);
+        }
+        return { error: null };
+      } catch (e: any) {
+        return { error: new Error(e?.message || 'Failed to assign role by email') };
+      }
+    },
+    [user]
+  );
+
+  const revokeRoleByEmail = useCallback(
+    async (email: string, role?: UserRole) => {
+      const cleanEmail = email.toLowerCase().trim();
+      if (!cleanEmail) return { error: null };
+      try {
+        const storedRoles = JSON.parse(localStorage.getItem('kapl_email_roles') || '{}');
+        if (!role || storedRoles[cleanEmail] === role || role === 'owner' || role === 'co_admin') {
+          delete storedRoles[cleanEmail];
+          localStorage.setItem('kapl_email_roles', JSON.stringify(storedRoles));
+        }
+
+        const assignments = JSON.parse(localStorage.getItem('kapl_role_assignments') || '{}');
+        if (!role || assignments[cleanEmail]?.role === role || role === 'owner' || role === 'co_admin') {
+          delete assignments[cleanEmail];
+          localStorage.setItem('kapl_role_assignments', JSON.stringify(assignments));
+        }
+
+        if (!role || role === 'co_admin') {
+          const coAdmins = JSON.parse(localStorage.getItem('kapl_co_admins') || '[]');
+          if (Array.isArray(coAdmins)) {
+            const filtered = coAdmins.filter(
+              (c: any) => (c?.email || '').toLowerCase().trim() !== cleanEmail
+            );
+            localStorage.setItem('kapl_co_admins', JSON.stringify(filtered));
           }
         }
-        if (metaChanged) {
-          localStorage.setItem('kapl_team_metadata', JSON.stringify(metaMap));
-        }
 
-        for (const tId of ['kapl-3-mens', 'kapl-3-womens']) {
-          const rawTeams = localStorage.getItem(`kapl_auction_teams_${tId}`);
-          if (rawTeams) {
-            const parsed = JSON.parse(rawTeams);
-            if (Array.isArray(parsed)) {
-              const cleaned = parsed.map((t: any) =>
-                (t?.ownerEmail || '').toLowerCase().trim() === cleanEmail
-                  ? { ...t, ownerName: undefined, ownerEmail: null, ownerUserId: null }
-                  : t
-              );
-              localStorage.setItem(`kapl_auction_teams_${tId}`, JSON.stringify(cleaned));
+        if (!role || role === 'owner') {
+          const metaMap = JSON.parse(localStorage.getItem('kapl_team_metadata') || '{}');
+          let metaChanged = false;
+          for (const tId of Object.keys(metaMap)) {
+            const meta = metaMap[tId];
+            if ((meta?.ownerEmail || '').toLowerCase().trim() === cleanEmail) {
+              metaMap[tId] = { ...meta, ownerName: null, ownerEmail: null, ownerUserId: null };
+              metaChanged = true;
+              localStorage.removeItem(`kapl_team_meta_${tId}`);
+            }
+          }
+          if (metaChanged) {
+            localStorage.setItem('kapl_team_metadata', JSON.stringify(metaMap));
+          }
+
+          for (const tId of ['kapl-3-mens', 'kapl-3-womens']) {
+            const rawTeams = localStorage.getItem(`kapl_auction_teams_${tId}`);
+            if (rawTeams) {
+              const parsed = JSON.parse(rawTeams);
+              if (Array.isArray(parsed)) {
+                const cleaned = parsed.map((t: any) =>
+                  (t?.ownerEmail || '').toLowerCase().trim() === cleanEmail
+                    ? { ...t, ownerName: undefined, ownerEmail: null, ownerUserId: null }
+                    : t
+                );
+                localStorage.setItem(`kapl_auction_teams_${tId}`, JSON.stringify(cleaned));
+              }
             }
           }
         }
 
-        const registeredAccounts = JSON.parse(localStorage.getItem('kapl_registered_accounts') || '{}');
-        if (registeredAccounts[cleanEmail] && registeredAccounts[cleanEmail].role === 'owner') {
-          registeredAccounts[cleanEmail].role = 'player';
-          localStorage.setItem('kapl_registered_accounts', JSON.stringify(registeredAccounts));
+        // Delete matching Firestore user_roles doc(s)
+        try {
+          await deleteDoc(doc(firestore, 'user_roles', cleanEmail));
+          const matchingSnap = await getDocs(
+            query(collection(firestore, 'user_roles'), where('email', '==', cleanEmail))
+          );
+          if (!matchingSnap.empty) {
+            const batch = writeBatch(firestore);
+            matchingSnap.docs.forEach((d) => batch.delete(d.ref));
+            await batch.commit();
+          }
+        } catch (dbErr) {
+          console.warn('Firestore role deletion notice:', dbErr);
         }
-      }
 
-      const rpcRes = await syncRoleRpcByEmail('revoke', cleanEmail, role, Boolean(session?.user));
-
-      if (user && user.email && user.email.toLowerCase().trim() === cleanEmail) {
-        setUserRole('player');
+        if (user && user.email && user.email.toLowerCase().trim() === cleanEmail) {
+          setUserRole('player');
+        }
+        return { error: null };
+      } catch (e: any) {
+        return { error: new Error(e?.message || 'Failed to revoke role by email') };
       }
-      return rpcRes;
-    } catch (e: any) {
-      return { error: new Error(e.message || 'Failed to revoke role by email') };
-    }
-  }, [user, session]);
+    },
+    [user]
+  );
 
   const signInWithGoogle = useCallback(async () => {
-    const redirectUrl = `${window.location.origin}/`;
-    const { error } = await supabase.auth.signInWithOAuth({
-      provider: 'google',
-      options: {
-        redirectTo: redirectUrl,
-      },
-    });
-    return { error: error ? new Error(error.message) : null };
+    try {
+      const provider = new GoogleAuthProvider();
+      await signInWithPopup(auth, provider);
+      return { error: null };
+    } catch (err) {
+      return { error: mapFirebaseAuthError(err, 'Google sign-in failed') };
+    }
   }, []);
 
   const signOut = useCallback(async () => {
@@ -1257,10 +1224,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       localStorage.removeItem('kapl_active_user');
       localStorage.removeItem('kapl_ground_override');
       sessionStorage.removeItem('kapl_ground_override');
-    } catch {}
+    } catch {
+      // Ignore storage error
+    }
     try {
-      await supabase.auth.signOut();
-    } catch {}
+      await firebaseSignOut(auth);
+    } catch {
+      // Ignore signout error
+    }
     setUser(null);
     setSession(null);
     setUserRole(null);
@@ -1269,21 +1240,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const cleanUserEmail = (user?.email || session?.user?.email || '').toLowerCase().trim();
-  const isMainAdmin = cleanUserEmail === 'rohit.doshi2007@gmail.com';
+  const isMainAdmin = cleanUserEmail === SUPER_ADMIN_EMAIL;
 
-  const hasGroundOverride = typeof window !== 'undefined' && (
-    localStorage.getItem('kapl_ground_override') === 'admin' ||
-    sessionStorage.getItem('kapl_ground_override') === 'admin'
-  );
+  const hasGroundOverride =
+    typeof window !== 'undefined' &&
+    (localStorage.getItem('kapl_ground_override') === 'admin' ||
+      sessionStorage.getItem('kapl_ground_override') === 'admin');
 
   const effectiveUserRole: UserRole = isMainAdmin || hasGroundOverride ? 'admin' : userRole;
   const isCoAdmin = !isMainAdmin && !hasGroundOverride && effectiveUserRole === 'co_admin';
   const isSuperAdmin = isMainAdmin || (effectiveUserRole === 'admin' && !isCoAdmin);
-  const isAdmin = isMainAdmin || hasGroundOverride || effectiveUserRole === 'admin' || effectiveUserRole === 'co_admin';
-  const isScorer = isAdmin || effectiveUserRole === 'primary_scorer' || effectiveUserRole === 'secondary_scorer';
+  const isAdmin =
+    isMainAdmin || hasGroundOverride || effectiveUserRole === 'admin' || effectiveUserRole === 'co_admin';
+  const isScorer =
+    isAdmin || effectiveUserRole === 'primary_scorer' || effectiveUserRole === 'secondary_scorer';
   const isOwner = effectiveUserRole === 'owner';
   const isCaptain = isAdmin || effectiveUserRole === 'captain';
-  const isPlayer = !isAdmin && (effectiveUserRole === 'player' || !effectiveUserRole || effectiveUserRole === 'user');
+  const isPlayer =
+    !isAdmin && (effectiveUserRole === 'player' || !effectiveUserRole || effectiveUserRole === 'user');
 
   return (
     <AuthContext.Provider
@@ -1327,4 +1301,3 @@ export function useAuth() {
   }
   return context;
 }
-

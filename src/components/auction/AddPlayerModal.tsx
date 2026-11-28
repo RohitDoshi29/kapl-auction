@@ -20,8 +20,10 @@ import {
 } from '@/components/ui/select';
 import { UserPlus, Sparkles, Trophy, Gavel, ShieldCheck } from 'lucide-react';
 import { toast } from 'sonner';
-import { PlayerRecord, PlayerRole } from '@/lib/cricketTypes';
-import { supabase } from '@/integrations/supabase/client';
+import { AgeGroup, PlayerRecord, PlayerRole } from '@/lib/cricketTypes';
+import { firestore } from '@/integrations/firebase/client';
+import { doc, setDoc } from 'firebase/firestore';
+import { inferAgeGroup, stripUndefined } from '@/lib/utils';
 import { saveToPlayerVault } from '@/lib/exportRegistrations';
 import { syncPlayerToAuctionAndTournament, useAuth } from '@/contexts/AuthContext';
 import { validatePlayerInput } from '@/lib/schemas';
@@ -44,6 +46,7 @@ interface AddPlayerModalProps {
     mobileNumber?: string | null;
     photoUrl?: string | null;
     gender?: 'male' | 'female';
+    ageGroup?: AgeGroup;
     tournamentId?: string;
   }) => Promise<{ success: boolean; player?: PlayerRecord; error?: string }>;
 }
@@ -70,18 +73,23 @@ export function AddPlayerModal({
   const [jerseyNumber, setJerseyNumber] = useState('');
   const [mobileNumber, setMobileNumber] = useState('');
   const defaultGender = tournamentId === 'kapl-3-womens' ? 'female' : 'male';
+  const defaultAgeGroup = inferAgeGroup(tournamentId, defaultGender);
   const [gender, setGender] = useState<'male' | 'female'>(defaultGender);
+  const [ageGroup, setAgeGroup] = useState<AgeGroup>(defaultAgeGroup);
   const [targetTourn, setTargetTourn] = useState<string>(tournamentId || 'kapl-3-mens');
   const [photoUrl, setPhotoUrl] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const { isPending, executeRequest } = useRequestQueue();
 
   useEffect(() => {
+    const nextGender = tournamentId === 'kapl-3-womens' ? 'female' : 'male';
     setTargetTourn(tournamentId || 'kapl-3-mens');
-    setGender(tournamentId === 'kapl-3-womens' ? 'female' : 'male');
+    setGender(nextGender);
+    setAgeGroup(inferAgeGroup(tournamentId, nextGender));
   }, [tournamentId]);
 
   const resetForm = () => {
+    const nextGender = tournamentId === 'kapl-3-womens' ? 'female' : 'male';
     setName('');
     setRole('all_rounder');
     setBattingStyle('Right-hand bat');
@@ -89,7 +97,8 @@ export function AddPlayerModal({
     setBasePrice(100);
     setJerseyNumber('');
     setMobileNumber('');
-    setGender(tournamentId === 'kapl-3-womens' ? 'female' : 'male');
+    setGender(nextGender);
+    setAgeGroup(inferAgeGroup(tournamentId, nextGender));
     setTargetTourn(tournamentId || 'kapl-3-mens');
     setPhotoUrl('');
   };
@@ -119,6 +128,7 @@ export function AddPlayerModal({
       jerseyNumber: jerseyNum,
       mobileNumber: mobileNumber.trim() || null,
       gender,
+      ageGroup,
       tournamentId: targetTourn,
       photoUrl: photoUrl.trim() || null,
     };
@@ -148,46 +158,39 @@ export function AddPlayerModal({
           createdPlayer = res?.player;
           logger.info('Player added via hook successfully', { playerId: createdPlayer?.id });
         } else {
-          logger.info('Adding player via direct Supabase upsert', { playerName: cleanName });
+          logger.info('Adding player via direct Firestore upsert', { playerName: cleanName });
 
           const generatedId = `p_c_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+          const now = new Date().toISOString();
           const dualTournaments = targetTourn === 'all'
             ? ['kapl-3-mens', 'kapl-3-womens']
             : [targetTourn];
 
           for (const tId of dualTournaments) {
             const idForTourn = tId === 'kapl-3-womens' ? `${generatedId}_w` : generatedId;
-            logger.info('Inserting player into tournament', { playerName: cleanName, tournamentId: tId });
-            const { error: insErr } = await supabase.from('players').upsert({
-              id: idForTourn,
-              name: cleanName,
-              photo_url: validation.data.photoUrl || null,
-              role: role,
-              batting_style: battingStyle || null,
-              bowling_style: bowlingStyle || null,
-              jersey_number: jerseyNum,
-              tournament_id: tId,
-              base_price: Number(basePrice) || 100,
-              auction_status: 'pending',
-            }, { onConflict: 'id' });
-
-            if (insErr) {
-              logger.error('Supabase direct upsert failed, trying register_new_player RPC', insErr);
-              const { error: rpcErr } = await supabase.rpc('register_new_player', {
-                p_id: idForTourn,
-                p_name: cleanName,
-                p_role: role,
-                p_batting_style: battingStyle || 'Right-hand bat',
-                p_bowling_style: bowlingStyle || 'Right-arm medium',
-                p_jersey_number: jerseyNum,
-                p_photo_url: validation.data.photoUrl || null,
-                p_tournament_id: tId,
-                p_base_price: Number(basePrice) || 100,
-              });
-              if (rpcErr) {
-                throw new Error(rpcErr.message || insErr.message);
-              }
-            }
+            const resolvedAgeGroup = ageGroup || inferAgeGroup(tId, gender);
+            logger.info('Inserting player into Firestore tournament', { playerName: cleanName, tournamentId: tId });
+            await setDoc(
+              doc(firestore, 'players', idForTourn),
+              stripUndefined({
+                id: idForTourn,
+                name: cleanName,
+                photo_url: validation.data.photoUrl || null,
+                role: role,
+                batting_style: battingStyle || null,
+                bowling_style: bowlingStyle || null,
+                jersey_number: jerseyNum,
+                mobile_number: validation.data.mobileNumber || null,
+                tournament_id: tId,
+                gender,
+                age_group: resolvedAgeGroup,
+                base_price: Number(basePrice) || 100,
+                auction_status: 'pending',
+                created_at: now,
+                updated_at: now,
+              }),
+              { merge: true }
+            );
           }
 
           const masterRecord: PlayerRecord = {
@@ -202,17 +205,16 @@ export function AddPlayerModal({
             tournamentId: targetTourn,
             jerseyNumber: jerseyNum,
             mobileNumber: validation.data.mobileNumber || null,
+            gender,
+            ageGroup,
             photoUrl: validation.data.photoUrl || null,
-            createdAt: new Date().toISOString(),
-            updatedAt: new Date().toISOString(),
+            createdAt: now,
+            updatedAt: now,
           };
 
           createdPlayer = masterRecord;
           logger.info('Saving player to vault', { playerId: generatedId });
-          saveToPlayerVault({
-            ...masterRecord,
-            gender,
-          });
+          saveToPlayerVault(masterRecord);
 
           logger.info('Syncing player to auction and tournament', { playerId: generatedId });
           await syncPlayerToAuctionAndTournament(masterRecord);
@@ -323,7 +325,22 @@ export function AddPlayerModal({
 
             <div className="space-y-1.5">
               <Label className="text-xs font-bold text-foreground">Gender</Label>
-              <Select value={gender} onValueChange={(val) => setGender(val === 'male' || val === 'female' ? val : 'male')}>
+              <Select
+                value={gender}
+                onValueChange={(val) => {
+                  const nextGender = val === 'male' || val === 'female' ? val : 'male';
+                  setGender(nextGender);
+                  setAgeGroup((prev) =>
+                    nextGender === 'female'
+                      ? prev === 'girls'
+                        ? 'girls'
+                        : 'womens'
+                      : prev === 'boys'
+                      ? 'boys'
+                      : 'mens'
+                  );
+                }}
+              >
                 <SelectTrigger className="h-10 text-xs sm:text-sm bg-white/[0.04] border-white/10 rounded-xl">
                   <SelectValue placeholder="Select Gender" />
                 </SelectTrigger>
@@ -333,6 +350,22 @@ export function AddPlayerModal({
                 </SelectContent>
               </Select>
             </div>
+          </div>
+
+          {/* Age Group Category */}
+          <div className="space-y-1.5">
+            <Label className="text-xs font-bold text-foreground">Category / Age Group</Label>
+            <Select value={ageGroup} onValueChange={(val) => setAgeGroup(val as AgeGroup)}>
+              <SelectTrigger className="h-10 text-xs sm:text-sm bg-white/[0.04] border-white/10 rounded-xl">
+                <SelectValue placeholder="Select Age Group" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="mens">🏏 Men&apos;s</SelectItem>
+                <SelectItem value="womens">🏏 Women&apos;s</SelectItem>
+                <SelectItem value="boys">⚡ Boys (Junior)</SelectItem>
+                <SelectItem value="girls">✨ Girls (Junior)</SelectItem>
+              </SelectContent>
+            </Select>
           </div>
 
           {/* Batting & Bowling Styles */}

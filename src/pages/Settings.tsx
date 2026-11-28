@@ -3,8 +3,10 @@ import { Link } from 'react-router-dom';
 import { useAuth, UserRole } from '@/contexts/AuthContext';
 import { useTournament } from '@/contexts/TournamentContext';
 import { useSunlightMode } from '@/hooks/useSunlightMode';
-import { supabase } from '@/integrations/supabase/client';
+import { firestore } from '@/integrations/firebase/client';
+import { collection, doc, getDocs, setDoc } from 'firebase/firestore';
 import { DEFAULT_TEAMS, DEFAULT_WOMENS_TEAMS, Team } from '@/lib/cricketTypes';
+import { stripUndefined } from '@/lib/utils';
 import { isSoundEnabled, setSoundEnabled, playBoundaryFour } from '@/lib/soundEffects';
 import { Header } from '@/components/cricket/Header';
 import { TeamBadge } from '@/components/cricket/TeamBadge';
@@ -67,7 +69,8 @@ type TeamMetaCache = Partial<Omit<Team, 'ownerName'>> & {
   ownerName?: string | null;
 };
 
-const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// Accepts both Firebase Auth UIDs and legacy UUID strings
+const UUID_REGEX = /^[a-zA-Z0-9_-]{6,128}$/;
 
 function readJsonMap<T>(key: string, fallback: T): T {
   try {
@@ -152,15 +155,15 @@ export default function Settings() {
   const fetchAllTeams = useCallback(async () => {
     setLoadingTeams(true);
     try {
-      const { data, error } = await supabase
-        .from('teams')
-        .select('id, tournament_id, name, group, logo, primary_color, players, player_count, initial_purse, remaining_purse, max_squad_size, owner_name, owner_email, owner_user_id')
-        .order('id');
+      const snap = await getDocs(collection(firestore, 'teams'));
+      const data: any[] = snap.docs
+        .map((d) => ({ id: d.id, ...d.data() }) as any)
+        .sort((a, b) => String(a.id || '').localeCompare(String(b.id || '')));
 
       const metaMap = readJsonMap<Record<string, TeamMetaCache>>('kapl_team_metadata', {});
       const defaults = [...DEFAULT_TEAMS, ...DEFAULT_WOMENS_TEAMS];
 
-      if (!error && data && data.length > 0) {
+      if (data.length > 0) {
         const syncedMeta: Record<string, TeamMetaCache> = { ...metaMap };
         const mapped: Team[] = data.map((t) => {
           const fallbackTeam = defaults.find((d) => d.id === t.id);
@@ -173,10 +176,10 @@ export default function Settings() {
           return {
             id: t.id,
             tournamentId: t.tournament_id || fallbackTeam?.tournamentId || 'kapl-3-mens',
-            name: t.name,
-            group: (t.group as 'A' | 'B') || 'A',
-            logo: t.logo,
-            primaryColor: t.primary_color,
+            name: t.name || fallbackTeam?.name || t.id,
+            group: (t.group as 'A' | 'B') || fallbackTeam?.group || 'A',
+            logo: t.logo ?? null,
+            primaryColor: t.primary_color || fallbackTeam?.primaryColor || '0 0% 50%',
             players: Array.isArray(t.players) ? (t.players as unknown as Team['players']) : [],
             playerCount: t.player_count || 0,
             initialPurse: Number(t.initial_purse || 10000),
@@ -195,7 +198,7 @@ export default function Settings() {
         setTeams(mapped);
       }
     } catch {
-      toast.error('Could not refresh teams from database');
+      toast.error('Could not refresh teams from Firebase');
     } finally {
       setLoadingTeams(false);
     }
@@ -277,7 +280,7 @@ export default function Settings() {
       return;
     }
     if (cleanUuid && !UUID_REGEX.test(cleanUuid)) {
-      toast.error('Optional User UUID must be a valid UUID format');
+      toast.error('Optional User ID must be a valid Firebase UID or UUID (no spaces)');
       return;
     }
     if (coAdmins.some((c) => c.email.toLowerCase() === cleanEmail)) {
@@ -366,7 +369,7 @@ export default function Settings() {
       return;
     }
     if (cleanUuid && !UUID_REGEX.test(cleanUuid)) {
-      toast.error('Optional Owner User UUID must be a valid UUID format');
+      toast.error('Optional Owner User ID must be a valid Firebase UID or UUID');
       return;
     }
 
@@ -378,19 +381,24 @@ export default function Settings() {
       const cleanName = ownerName.trim();
       const now = new Date().toISOString();
 
-      const { error: dbErr } = await supabase
-        .from('teams')
-        .update({
+      await setDoc(
+        doc(firestore, 'teams', team.id),
+        stripUndefined({
+          id: team.id,
+          tournament_id: team.tournamentId || 'kapl-3-mens',
+          name: team.name,
+          group: team.group || 'A',
+          primary_color: team.primaryColor,
+          initial_purse: team.initialPurse || 10000,
+          remaining_purse: team.remainingPurse ?? team.initialPurse ?? 10000,
+          max_squad_size: team.maxSquadSize || 10,
           owner_name: cleanName,
           owner_email: cleanEmail,
           owner_user_id: cleanUuid || null,
           updated_at: now,
-        })
-        .eq('id', team.id);
-
-      if (dbErr) {
-        throw new Error(dbErr.message);
-      }
+        }),
+        { merge: true }
+      );
 
       updateTeamMetadataCache(team.id, {
         ownerName: cleanName,
@@ -428,19 +436,16 @@ export default function Settings() {
     setIsSavingOwner(true);
     try {
       const now = new Date().toISOString();
-      const { error: dbErr } = await supabase
-        .from('teams')
-        .update({
+      await setDoc(
+        doc(firestore, 'teams', team.id),
+        {
           owner_name: null,
           owner_email: null,
           owner_user_id: null,
           updated_at: now,
-        })
-        .eq('id', team.id);
-
-      if (dbErr) {
-        throw new Error(dbErr.message);
-      }
+        },
+        { merge: true }
+      );
 
       updateTeamMetadataCache(team.id, {
         ownerName: null,
@@ -529,15 +534,16 @@ export default function Settings() {
             (t.ownerEmail || '').toLowerCase().trim() === cleanEmail
         );
         for (const team of matchingTeams) {
-          await supabase
-            .from('teams')
-            .update({
+          await setDoc(
+            doc(firestore, 'teams', team.id),
+            {
               owner_name: null,
               owner_email: null,
               owner_user_id: null,
               updated_at: new Date().toISOString(),
-            })
-            .eq('id', team.id);
+            },
+            { merge: true }
+          );
           updateTeamMetadataCache(team.id, {
             ownerName: null,
             ownerEmail: null,
@@ -665,20 +671,19 @@ export default function Settings() {
       );
       const nextRemaining = Math.max(0, configInitialPurse - totalSpent);
 
-      const { error: dbErr } = await supabase
-        .from('teams')
-        .update({
+      await setDoc(
+        doc(firestore, 'teams', team.id),
+        stripUndefined({
+          id: team.id,
+          tournament_id: team.tournamentId || 'kapl-3-mens',
           name: configTeamName.trim(),
           initial_purse: configInitialPurse,
           remaining_purse: nextRemaining,
           max_squad_size: configMaxSquadSize,
           updated_at: new Date().toISOString(),
-        })
-        .eq('id', team.id);
-
-      if (dbErr) {
-        throw new Error(dbErr.message);
-      }
+        }),
+        { merge: true }
+      );
 
       await fetchAllTeams();
       toast.success(`Updated basic settings for ${configTeamName.trim()}`);
@@ -824,7 +829,7 @@ export default function Settings() {
                   </CardTitle>
                   <CardDescription className="text-xs">
                     Co-Admins gain access to the Admin Auction Desk, Add/Clear Players, and Team Owner controls.
-                    Email-based roles apply locally; add the user&apos;s Supabase User UUID to also persist to <code className="text-[11px]">user_roles</code> in Postgres.
+                    Email-based roles sync to Firestore <code className="text-[11px]">user_roles</code>; optionally attach their Firebase UID as well.
                   </CardDescription>
                 </CardHeader>
                 <CardContent>
@@ -866,10 +871,10 @@ export default function Settings() {
                         </div>
                       </div>
                       <div className="space-y-1.5">
-                        <Label htmlFor="coadmin-uuid">Supabase User UUID (Optional)</Label>
+                        <Label htmlFor="coadmin-uuid">Firebase User UID (Optional)</Label>
                         <Input
                           id="coadmin-uuid"
-                          placeholder="e.g. 550e8400-e29b-41d4-a716-446655440000"
+                          placeholder="Optional Firebase Auth UID"
                           value={coAdminUuid}
                           onChange={(e) => setCoAdminUuid(e.target.value)}
                         />
@@ -993,7 +998,7 @@ export default function Settings() {
                     Assign Team Owner Role
                   </CardTitle>
                   <CardDescription className="text-xs">
-                    Assign a Team Owner to any Men&apos;s or Women&apos;s franchise. Updates the team record in Supabase and binds their Owner Hub automatically on sign-in.
+                    Assign a Team Owner to any Men&apos;s or Women&apos;s franchise. Updates the team record in Firestore and binds their Owner Hub automatically on sign-in.
                   </CardDescription>
                 </CardHeader>
                 <CardContent>
@@ -1074,10 +1079,10 @@ export default function Settings() {
                     </div>
 
                     <div className="space-y-1.5">
-                      <Label htmlFor="owner-uuid">Owner Supabase User UUID (Optional)</Label>
+                      <Label htmlFor="owner-uuid">Owner Firebase UID (Optional)</Label>
                       <Input
                         id="owner-uuid"
-                        placeholder="Optional UUID for Postgres user_roles & owner_user_id"
+                        placeholder="Optional UID for Firestore user_roles & owner_user_id"
                         value={ownerUuid}
                         onChange={(e) => setOwnerUuid(e.target.value)}
                       />

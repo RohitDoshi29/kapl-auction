@@ -121,8 +121,8 @@ export class FirebaseDB {
       return { error: new Error('No constraints provided for delete') };
     }
     const { data } = await this.select_query();
-    for (const doc of data) {
-      await deleteDoc(doc(db, this.collectionName, doc.id));
+    for (const row of data) {
+      await deleteDoc(doc(db, this.collectionName, row.id));
     }
     return { error: null };
   }

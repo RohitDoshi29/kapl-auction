@@ -1,0 +1,76 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function userEmail() {
+      return isSignedIn() && request.auth.token.email != null
+        ? request.auth.token.email.lower()
+        : '';
+    }
+
+    function isMainAdmin() {
+      return userEmail() == 'rohit.doshi2007@gmail.com';
+    }
+
+    function hasAdminRoleDoc() {
+      let email = userEmail();
+      return email != '' &&
+        exists(/databases/$(database)/documents/user_roles/$(email)) &&
+        get(/databases/$(database)/documents/user_roles/$(email)).data.role in ['admin', 'co_admin'];
+    }
+
+    function isAdmin() {
+      return isMainAdmin() || hasAdminRoleDoc();
+    }
+
+    // Public broadcast read access; admin-only writes
+    match /tournaments/{tournamentId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /teams/{teamId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /players/{playerId} {
+      allow read: if true;
+      allow create, update: if isAdmin() || (
+        isSignedIn() &&
+        request.resource.data.user_id == request.auth.uid &&
+        request.resource.data.auction_status == 'pending' &&
+        request.resource.data.team_id == null &&
+        request.resource.data.sold_price == null
+      );
+      allow delete: if isAdmin();
+    }
+
+    match /auction_state/{stateId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /auction_bids/{bidId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // Role directory: allow single-doc lookup by exact email for sign-up role badge;
+    // restrict full listing and privilege updates to admins.
+    match /user_roles/{roleId} {
+      allow get: if true;
+      allow list: if isAdmin();
+      allow create: if isAdmin() || (
+        isSignedIn() &&
+        roleId == userEmail() &&
+        request.resource.data.user_id == request.auth.uid &&
+        request.resource.data.role in ['player', 'user', 'captain', 'owner']
+      );
+      allow update, delete: if isAdmin();
+    }
+  }
+}

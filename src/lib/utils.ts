@@ -25,3 +25,59 @@ export function getTournamentPlayerId(
     ? (baseId.endsWith('_w') ? baseId : `${baseId}_w`)
     : baseId.replace(/_w$/, '');
 }
+
+export function inferAgeGroup(
+  tournamentId?: string | null,
+  gender?: string | null,
+  explicitAgeGroup?: string | null,
+): 'mens' | 'womens' | 'boys' | 'girls' {
+  if (
+    explicitAgeGroup === 'mens' ||
+    explicitAgeGroup === 'womens' ||
+    explicitAgeGroup === 'boys' ||
+    explicitAgeGroup === 'girls'
+  ) {
+    return explicitAgeGroup;
+  }
+  if (tournamentId === 'kapl-3-womens' || gender === 'female') {
+    return 'womens';
+  }
+  return 'mens';
+}
+
+export function formatAgeGroup(ageGroup?: string | null): string {
+  switch (ageGroup) {
+    case 'mens':
+      return "Men's";
+    case 'womens':
+      return "Women's";
+    case 'boys':
+      return 'Boys';
+    case 'girls':
+      return 'Girls';
+    default:
+      return "Men's";
+  }
+}
+
+/**
+ * Strip `undefined` fields recursively so Firestore never rejects writes.
+ */
+export function stripUndefined<T extends Record<string, any>>(obj: T): T {
+  const cleaned: Record<string, any> = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (v === undefined) continue;
+    if (Array.isArray(v)) {
+      cleaned[k] = v.map((item) =>
+        item && typeof item === 'object' && !Array.isArray(item) && !(item instanceof Date)
+          ? stripUndefined(item)
+          : item
+      );
+    } else if (v !== null && typeof v === 'object' && !(v instanceof Date)) {
+      cleaned[k] = stripUndefined(v);
+    } else {
+      cleaned[k] = v;
+    }
+  }
+  return cleaned as T;
+}

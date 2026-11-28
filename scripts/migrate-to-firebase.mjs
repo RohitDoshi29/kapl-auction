@@ -79,8 +79,22 @@ async function migrateData() {
     if (data.players?.length) {
       console.log(`🏏 Migrating ${data.players.length} players...`);
       for (const player of data.players) {
-        const ref = db.collection('players').doc(player.id);
-        batch.set(ref, { ...player, _migrated: true, _migratedAt: new Date() });
+        const ref = db.collection('players').doc(String(player.id));
+        const ageGroup =
+          player.age_group ||
+          player.ageGroup ||
+          (player.tournament_id === 'kapl-3-womens' || player.gender === 'female' ? 'womens' : 'mens');
+        batch.set(
+          ref,
+          {
+            ...player,
+            age_group: ageGroup,
+            gender: player.gender || (player.tournament_id === 'kapl-3-womens' ? 'female' : 'male'),
+            _migrated: true,
+            _migratedAt: new Date(),
+          },
+          { merge: true }
+        );
         writeCount++;
         if (writeCount % BATCH_SIZE === 0) {
           await batch.commit();
@@ -93,8 +107,8 @@ async function migrateData() {
     if (data.auctionState?.length) {
       console.log(`🎯 Migrating ${data.auctionState.length} auction states...`);
       for (const state of data.auctionState) {
-        const ref = db.collection('auction_state').doc(state.tournament_id);
-        batch.set(ref, { ...state, _migrated: true, _migratedAt: new Date() });
+        const ref = db.collection('auction_state').doc(String(state.tournament_id || state.id));
+        batch.set(ref, { ...state, _migrated: true, _migratedAt: new Date() }, { merge: true });
         writeCount++;
         if (writeCount % BATCH_SIZE === 0) {
           await batch.commit();
@@ -107,8 +121,8 @@ async function migrateData() {
     if (data.auctionBids?.length) {
       console.log(`💰 Migrating ${data.auctionBids.length} auction bids...`);
       for (const bid of data.auctionBids) {
-        const ref = db.collection('auction_bids').doc(bid.id);
-        batch.set(ref, { ...bid, _migrated: true, _migratedAt: new Date() });
+        const ref = db.collection('auction_bids').doc(String(bid.id));
+        batch.set(ref, { ...bid, _migrated: true, _migratedAt: new Date() }, { merge: true });
         writeCount++;
         if (writeCount % BATCH_SIZE === 0) {
           await batch.commit();
@@ -121,8 +135,10 @@ async function migrateData() {
     if (data.userRoles?.length) {
       console.log(`👥 Migrating ${data.userRoles.length} user roles...`);
       for (const role of data.userRoles) {
-        const ref = db.collection('user_roles').doc(role.user_id);
-        batch.set(ref, role, { merge: true });
+        const normalizedEmail = role.email ? String(role.email).toLowerCase().trim() : null;
+        const docId = normalizedEmail || (role.user_id ? String(role.user_id) : String(role.id));
+        const ref = db.collection('user_roles').doc(docId);
+        batch.set(ref, { ...role, email: normalizedEmail }, { merge: true });
         writeCount++;
         if (writeCount % BATCH_SIZE === 0) {
           await batch.commit();

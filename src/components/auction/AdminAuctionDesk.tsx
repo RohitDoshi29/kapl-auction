@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, lazy, Suspense } from 'react';
-import { PlayerRecord, Team, PlayerRole } from '@/lib/cricketTypes';
-import { formatPlayerRole, formatMoney } from '@/lib/utils';
+import { AgeGroup, PlayerRecord, Team, PlayerRole } from '@/lib/cricketTypes';
+import { formatAgeGroup, formatPlayerRole, formatMoney, inferAgeGroup } from '@/lib/utils';
 import { AUCTION_CATEGORIES, AuctionSaleLog } from '@/hooks/useAuction';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -59,6 +59,7 @@ interface AdminAuctionDeskProps {
     mobileNumber?: string | null;
     photoUrl?: string | null;
     gender?: 'male' | 'female';
+    ageGroup?: AgeGroup;
     tournamentId?: string;
   }) => Promise<{ success: boolean; player?: PlayerRecord; error?: string }>;
   onSpotlightPlayer: (player: PlayerRecord) => void;
@@ -104,6 +105,7 @@ export function AdminAuctionDesk({
   // Queue Filters
   const [selectedRole, setSelectedRole] = useState<string>('all');
   const [selectedStatus, setSelectedStatus] = useState<string>('all');
+  const [selectedAgeGroup, setSelectedAgeGroup] = useState<AgeGroup | 'all'>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
 
   // Keep price & team selection synced with active player and current tournament division
@@ -149,6 +151,12 @@ export function AdminAuctionDesk({
       // Status filter
       if (selectedStatus !== 'all' && p.auctionStatus !== selectedStatus) return false;
 
+      // Age group filter
+      if (selectedAgeGroup !== 'all') {
+        const resolvedAgeGroup = inferAgeGroup(p.tournamentId, p.gender, p.ageGroup);
+        if (resolvedAgeGroup !== selectedAgeGroup) return false;
+      }
+
       // Search query
       if (q) {
         const matchesName = (p.name || '').toLowerCase().includes(q);
@@ -159,7 +167,7 @@ export function AdminAuctionDesk({
 
       return true;
     });
-  }, [playerPool, selectedRole, selectedStatus, searchQuery]);
+  }, [playerPool, selectedRole, selectedStatus, selectedAgeGroup, searchQuery]);
 
   // Handle Hammer Sold
   const handleConfirmSold = async () => {
@@ -705,6 +713,21 @@ export function AdminAuctionDesk({
                   {st}
                 </button>
               ))}
+              <span className="text-muted-foreground font-medium text-[11px] ml-2 mr-1">Group:</span>
+              {(['all', 'mens', 'womens', 'boys', 'girls'] as const).map((ag) => (
+                <button
+                  key={ag}
+                  type="button"
+                  onClick={() => setSelectedAgeGroup(ag)}
+                  className={`px-2 py-1 min-h-[36px] sm:min-h-0 rounded-lg text-[11px] font-bold transition-all ${
+                    selectedAgeGroup === ag
+                      ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                      : 'bg-muted/40 text-muted-foreground hover:text-foreground'
+                  }`}
+                >
+                  {ag === 'all' ? 'All' : formatAgeGroup(ag)}
+                </button>
+              ))}
             </div>
           </div>
         </CardHeader>
@@ -869,7 +892,7 @@ export function AdminAuctionDesk({
                         <td className="py-3 px-3">
                           <div>
                             <span className="font-semibold text-primary capitalize block">
-                              {formatPlayerRole(p.role)}
+                              {formatPlayerRole(p.role)} • {formatAgeGroup(inferAgeGroup(p.tournamentId, p.gender, p.ageGroup))}
                             </span>
                             <span className="text-[10px] text-muted-foreground truncate block">
                               {p.battingStyle || 'Right-hand bat'} • {p.bowlingStyle || 'None'}

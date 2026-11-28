@@ -3,9 +3,14 @@ import * as Sentry from '@sentry/react';
 const isDev = !import.meta.env.PROD;
 const environment = import.meta.env.VITE_ENVIRONMENT || 'development';
 
-if (import.meta.env.PROD) {
+const sentryDsn = import.meta.env.VITE_SENTRY_DSN || '';
+const hasValidSentryDsn = Boolean(
+  sentryDsn && !sentryDsn.includes('YOUR_SENTRY_DSN_HERE') && !sentryDsn.includes('PROJECT_ID')
+);
+
+if (import.meta.env.PROD && hasValidSentryDsn) {
   Sentry.init({
-    dsn: import.meta.env.VITE_SENTRY_DSN || '',
+    dsn: sentryDsn,
     environment,
     tracesSampleRate: 0.1,
     beforeSend(event) {

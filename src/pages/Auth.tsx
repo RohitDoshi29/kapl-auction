@@ -1,7 +1,8 @@
 import { useState, useEffect } from 'react';
 import { useNavigate, useLocation, Link } from 'react-router-dom';
 import { useAuth } from '@/contexts/AuthContext';
-import { supabase } from '@/integrations/supabase/client';
+import { firestore } from '@/integrations/firebase/client';
+import { collection, doc, getDoc, getDocs, query, where } from 'firebase/firestore';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -70,23 +71,21 @@ export default function Auth() {
     try {
       setIsCheckingRole(true);
       const normalizedEmail = email.toLowerCase().trim();
-      console.log('Checking role for email:', normalizedEmail);
 
-      const { data, error } = await (supabase
-        .from('user_roles') as any)
-        .select('role')
-        .eq('email', normalizedEmail)
-        .maybeSingle();
-
-      console.log('Role lookup result:', { data, error });
-
-      if (data?.role) {
-        console.log('Found assigned role:', data.role);
-        setAssignedRole(data.role);
+      let roleFound: string | null = null;
+      const directSnap = await getDoc(doc(firestore, 'user_roles', normalizedEmail));
+      if (directSnap.exists() && directSnap.data()?.role) {
+        roleFound = String(directSnap.data().role);
       } else {
-        console.log('No role found for this email');
-        setAssignedRole(null);
+        const snap = await getDocs(
+          query(collection(firestore, 'user_roles'), where('email', '==', normalizedEmail))
+        );
+        if (!snap.empty && snap.docs[0].data()?.role) {
+          roleFound = String(snap.docs[0].data().role);
+        }
       }
+
+      setAssignedRole(roleFound);
     } catch (err) {
       console.error('Error checking email role:', err);
       setAssignedRole(null);
@@ -398,7 +397,7 @@ export default function Auth() {
                 </Link>
                 <p className="text-[11px] text-muted-foreground flex items-center gap-1">
                   <Shield className="w-3.5 h-3.5 text-primary" />
-                  Secured by Supabase Authentication • KAPL 3.0 Auction
+                  Secured by Firebase Authentication • KAPL 3.0 Auction
                 </p>
               </div>
             </div>

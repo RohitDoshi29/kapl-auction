@@ -17,23 +17,24 @@ export const auth = getAuth(app);
 export const firestore = getFirestore(app);
 export const storage = getStorage(app);
 
-// Connect to emulator in development if needed
-if (import.meta.env.DEV) {
+// Connect to emulators only when explicitly opted-in via VITE_USE_FIREBASE_EMULATOR=true
+// (prevents colliding with Vite's local dev server running on port 8080)
+if (import.meta.env.DEV && import.meta.env.VITE_USE_FIREBASE_EMULATOR === 'true') {
   try {
     connectAuthEmulator(auth, 'http://localhost:9099', { disableWarnings: true });
-  } catch (err) {
+  } catch {
     // Emulator already connected or not running
   }
 
   try {
-    connectFirestoreEmulator(firestore, 'localhost', 8080);
-  } catch (err) {
+    connectFirestoreEmulator(firestore, 'localhost', 8081);
+  } catch {
     // Emulator already connected or not running
   }
 
   try {
     connectStorageEmulator(storage, 'localhost', 9199);
-  } catch (err) {
+  } catch {
     // Emulator already connected or not running
   }
 }

@@ -1,6 +1,6 @@
 import { useState, useMemo } from 'react';
-import { PlayerRecord, Team, PlayerRole } from '@/lib/cricketTypes';
-import { formatPlayerRole, formatMoney } from '@/lib/utils';
+import { AgeGroup, PlayerRecord, Team, PlayerRole } from '@/lib/cricketTypes';
+import { formatAgeGroup, formatPlayerRole, formatMoney, inferAgeGroup } from '@/lib/utils';
 import { AUCTION_CATEGORIES } from '@/hooks/useAuction';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -39,14 +39,20 @@ export function CategoryPlayerGrid({
 }: CategoryPlayerGridProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'sold' | 'unsold'>('all');
+  const [ageGroupFilter, setAgeGroupFilter] = useState<AgeGroup | 'all'>('all');
   const [previewPlayer, setPreviewPlayer] = useState<PlayerRecord | null>(null);
 
-  // Filter players by selected category, status, and search query
+  // Filter players by selected category, status, ageGroup, and search query
   const filteredPlayers = useMemo(() => {
     return (players || []).filter((p) => {
       // Category filter
       if (selectedCategory !== 'all' && p.role !== selectedCategory) {
         return false;
+      }
+      // Age group filter
+      if (ageGroupFilter !== 'all') {
+        const playerAgeGroup = inferAgeGroup(p.tournamentId, p.gender, p.ageGroup);
+        if (playerAgeGroup !== ageGroupFilter) return false;
       }
       // Status filter
       if (statusFilter !== 'all' && p.auctionStatus !== statusFilter) {
@@ -66,7 +72,7 @@ export function CategoryPlayerGrid({
       }
       return true;
     });
-  }, [players, selectedCategory, statusFilter, searchQuery, teams]);
+  }, [players, selectedCategory, ageGroupFilter, statusFilter, searchQuery, teams]);
 
   const activeCategoryInfo = (AUCTION_CATEGORIES || []).find((c) => c.id === selectedCategory) || AUCTION_CATEGORIES[0];
 
@@ -173,6 +179,25 @@ export function CategoryPlayerGrid({
               })}
             </div>
           </div>
+
+          {/* Age Group Filter Pills */}
+          <div className="flex flex-wrap items-center gap-1.5 pt-1">
+            <span className="text-[11px] font-bold text-muted-foreground mr-1">Group:</span>
+            {(['all', 'mens', 'womens', 'boys', 'girls'] as const).map((ag) => (
+              <button
+                key={ag}
+                type="button"
+                onClick={() => setAgeGroupFilter(ag)}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all touch-manipulation ${
+                  ageGroupFilter === ag
+                    ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                    : 'bg-white/[0.03] text-muted-foreground hover:text-foreground border border-transparent'
+                }`}
+              >
+                {ag === 'all' ? 'All Groups' : formatAgeGroup(ag)}
+              </button>
+            ))}
+          </div>
         </CardHeader>
 
         <CardContent className="p-4 md:p-5">
@@ -228,7 +253,7 @@ export function CategoryPlayerGrid({
                         </div>
 
                         <span className="text-[11px] text-muted-foreground block truncate capitalize">
-                          {formatPlayerRole(player.role)} • Base: {formatMoney(player.basePrice)}
+                          {formatPlayerRole(player.role)} • {formatAgeGroup(inferAgeGroup(player.tournamentId, player.gender, player.ageGroup))} • Base: {formatMoney(player.basePrice)}
                         </span>
 
                         {isSold && assignedTeam && (
@@ -299,7 +324,7 @@ export function CategoryPlayerGrid({
                   )}
                 </DialogTitle>
                 <DialogDescription className="text-xs text-amber-400 font-bold capitalize mt-0.5">
-                  {formatPlayerRole(previewPlayer?.role || 'all_rounder')}
+                  {formatPlayerRole(previewPlayer?.role || 'all_rounder')} • {formatAgeGroup(inferAgeGroup(previewPlayer?.tournamentId, previewPlayer?.gender, previewPlayer?.ageGroup))}
                 </DialogDescription>
               </div>
             </div>

@@ -1,7 +1,8 @@
 import * as XLSX from 'xlsx';
 import { PlayerRecord } from './cricketTypes';
-import { getTournamentPlayerId } from './utils';
-import { supabase } from '@/integrations/supabase/client';
+import { formatAgeGroup, getTournamentPlayerId, inferAgeGroup } from './utils';
+import { firestore } from '@/integrations/firebase/client';
+import { collection, getDocs } from 'firebase/firestore';
 
 export interface RegistrationExportRow {
   'Player Name': string;
@@ -12,6 +13,7 @@ export interface RegistrationExportRow {
   'Bowling Style': string;
   'Jersey Number': string | number;
   'Gender': string;
+  'Age Group': string;
   'Tournament': string;
   'Base Price (₹)': number;
   'Auction Status': string;
@@ -338,6 +340,10 @@ export async function getAllStoredRegistrations(): Promise<RegistrationExportRow
 
     const existing = map.get(key);
 
+    const resolvedTourn = record.tournamentId || record.tournament_id;
+    const resolvedGender = record.gender || (resolvedTourn === 'kapl-3-womens' ? 'Female' : 'Male');
+    const resolvedAgeGroup = formatAgeGroup(inferAgeGroup(resolvedTourn, resolvedGender, record.ageGroup || record.age_group));
+
     const row: RegistrationExportRow = {
       'Player Name': name,
       'Email': email || existing?.['Email'] || 'N/A',
@@ -346,8 +352,9 @@ export async function getAllStoredRegistrations(): Promise<RegistrationExportRow
       'Batting Style': record.battingStyle || record.batting_style || existing?.['Batting Style'] || 'Right-hand bat',
       'Bowling Style': record.bowlingStyle || record.bowling_style || existing?.['Bowling Style'] || 'Right-arm medium',
       'Jersey Number': record.jerseyNumber ?? record.jersey_number ?? existing?.['Jersey Number'] ?? 'N/A',
-      'Gender': (record.gender || (record.tournamentId === 'kapl-3-womens' ? 'Female' : 'Male')).toUpperCase(),
-      'Tournament': getTournamentLabel(record.tournamentId || record.tournament_id),
+      'Gender': String(resolvedGender).toUpperCase(),
+      'Age Group': existing?.['Age Group'] || resolvedAgeGroup,
+      'Tournament': getTournamentLabel(resolvedTourn),
       'Base Price (₹)': Number(record.basePrice || record.base_price || 100),
       'Auction Status': (record.auctionStatus || record.auction_status || 'pending').toUpperCase(),
       'Sold Price (₹)': record.soldPrice || record.sold_price ? Number(record.soldPrice || record.sold_price) : 'N/A',
@@ -396,17 +403,12 @@ export async function getAllStoredRegistrations(): Promise<RegistrationExportRow
     }
   } catch {}
 
-  // 4. Remote Supabase DB players
+  // 4. Remote Firestore DB players
   try {
-    const { data: dbPlayers } = await supabase
-      .from('players')
-      .select('id, name, role, batting_style, bowling_style, jersey_number, tournament_id, team_id, base_price, sold_price, auction_status, created_at');
-
-    if (dbPlayers && Array.isArray(dbPlayers)) {
-      dbPlayers.forEach((p) => addOrUpdate(p, 'database'));
-    }
+    const playersSnapshot = await getDocs(collection(firestore, 'players'));
+    playersSnapshot.docs.forEach((d) => addOrUpdate({ id: d.id, ...d.data() }, 'database'));
   } catch (err) {
-    console.warn('Could not read players from database for export:', err);
+    console.warn('Could not read players from Firestore for export:', err);
   }
 
   return Array.from(map.values()).sort((a, b) =>
@@ -434,6 +436,7 @@ export async function exportRegistrationsToExcel(providedRows?: RegistrationExpo
         'Bowling Style': '-',
         'Jersey Number': '-',
         'Gender': '-',
+        'Age Group': '-',
         'Tournament': "KAPL 3.0 Men's & Women's",
         'Base Price (₹)': 100,
         'Auction Status': 'PENDING',
@@ -462,6 +465,7 @@ export async function exportRegistrationsToExcel(providedRows?: RegistrationExpo
     { wch: 20 }, // Bowling Style
     { wch: 14 }, // Jersey Number
     { wch: 10 }, // Gender
+    { wch: 12 }, // Age Group
     { wch: 24 }, // Tournament
     { wch: 14 }, // Base Price
     { wch: 15 }, // Auction Status
@@ -497,14 +501,14 @@ export async function exportRegistrationsToText(providedRows?: RegistrationExpor
   text += `===========================================================\n\n`;
 
   // CSV-style header
-  text += `Name | Phone | Role | Batting | Bowling | Jersey | Gender | Tournament | Base Price | Status | Team\n`;
+  text += `Name | Phone | Role | Batting | Bowling | Jersey | Gender | Age Group | Tournament | Base Price | Status | Team\n`;
   text += `------------------------------------------------------------------------------------------------------------------------\n`;
 
   rows.forEach((r, idx) => {
     text += `${idx + 1}. ${r['Player Name']}\n`;
     text += `   - Phone: ${r['Phone Number']} | Email: ${r['Email']}\n`;
     text += `   - Role: ${r['Playing Role']} | Batting: ${r['Batting Style']} | Bowling: ${r['Bowling Style']}\n`;
-    text += `   - Jersey: #${r['Jersey Number']} | Gender: ${r['Gender']} | Tournament: ${r['Tournament']}\n`;
+    text += `   - Jersey: #${r['Jersey Number']} | Gender: ${r['Gender']} | Group: ${r['Age Group']} | Tournament: ${r['Tournament']}\n`;
     text += `   - Status: ${r['Auction Status']} | Base: ₹${r['Base Price (₹)']} | Sold: ₹${r['Sold Price (₹)']} | Team: ${r['Allocated Team']}\n`;
     text += `   - ID: ${r['Player ID']} | Added: ${r['Added Date']}\n\n`;
   });
