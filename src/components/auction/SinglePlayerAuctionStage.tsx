@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, lazy, Suspense } from 'react';
+import { useState, useEffect, useMemo, useRef, lazy, Suspense } from 'react';
 import { PlayerRecord, Team, PlayerRole } from '@/lib/cricketTypes';
 import { formatAgeGroup, formatPlayerRole, formatMoney, inferAgeGroup } from '@/lib/utils';
 import { useAuth } from '@/contexts/AuthContext';
@@ -84,8 +84,49 @@ export function SinglePlayerAuctionStage({
   const { user } = useAuth();
   const cleanUserEmail = user?.email?.toLowerCase().trim();
 
-  // Projector / Stadium TV Mode Toggle
+  // Projector / Stadium TV Mode Toggle & Native Top-Layer Dialog
   const [isProjectorMode, setIsProjectorMode] = useState(false);
+  const [isTvFullscreen, setIsTvFullscreen] = useState(false);
+  const tvDialogRef = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    const dialog = tvDialogRef.current;
+    if (!dialog) return;
+    if (isProjectorMode) {
+      if (!dialog.open) {
+        dialog.showModal();
+      }
+    } else {
+      if (document.fullscreenElement === dialog) {
+        document.exitFullscreen().catch(() => {});
+      }
+      if (dialog.open) {
+        dialog.close();
+      }
+    }
+  }, [isProjectorMode]);
+
+  useEffect(() => {
+    const handleFullscreenChange = () => {
+      setIsTvFullscreen(document.fullscreenElement === tvDialogRef.current);
+    };
+    document.addEventListener('fullscreenchange', handleFullscreenChange);
+    return () => document.removeEventListener('fullscreenchange', handleFullscreenChange);
+  }, []);
+
+  const toggleTvFullscreen = async () => {
+    const dialog = tvDialogRef.current;
+    if (!dialog) return;
+    try {
+      if (document.fullscreenElement === dialog) {
+        await document.exitFullscreen();
+      } else if (dialog.requestFullscreen) {
+        await dialog.requestFullscreen();
+      }
+    } catch {
+      // Ignore fullscreen denial on unsupported browsers
+    }
+  };
 
   // Find user-owned franchise if logged in user is a Team Owner
   const userOwnedTeam = useMemo(() => {
@@ -1188,168 +1229,317 @@ export function SinglePlayerAuctionStage({
       )}
 
       {/* 6. PROJECTOR / BIG SCREEN TV MODE (FOR STADIUM & HALL SCREENS) */}
-      {isProjectorMode && (
-        <div className="fixed inset-0 z-50 h-[100dvh] bg-slate-950/98 backdrop-blur-2xl flex flex-col p-2 md:p-6 overflow-hidden">
-          {/* Compact Top Bar */}
-          <div className="flex items-center justify-between gap-3 pb-2 md:pb-3 border-b border-white/10 shrink-0">
-            <div className="flex items-center gap-2 min-w-0">
-              <Tv className="w-5 h-5 md:w-6 md:h-6 text-amber-400 shrink-0" />
-              <h2 className="text-sm md:text-lg font-black text-amber-400 tracking-tight">
-                KAPL 3.0 • LIVE STADIUM STAGE
-              </h2>
-            </div>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setIsProjectorMode(false)}
-              className="h-7 md:h-8 text-[11px] md:text-xs font-bold border-white/20 text-foreground hover:bg-white/10"
-            >
-              <Minimize2 className="w-3 h-3" /> Exit
-            </Button>
-          </div>
-
-          {/* Main Content Area */}
-          <div className="flex-1 flex flex-col md:flex-row items-stretch justify-center gap-4 md:gap-6 my-2 md:my-3 min-h-0">
-            {/* Left: Player Card */}
-            <div className="flex flex-col items-center justify-center flex-1 md:flex-shrink-0 md:w-1/2 space-y-2 md:space-y-3">
-              {/* Status */}
-              {isSold && assignedTeam ? (
-                <div className="w-full bg-gradient-to-r from-emerald-600 via-teal-500 to-emerald-600 text-white px-3 md:px-4 py-2 md:py-3 rounded-2xl md:rounded-3xl font-black text-sm md:text-3xl shadow-2xl flex items-center justify-center gap-1 md:gap-2 animate-bounce">
-                  <Sparkles className="w-4 h-4 md:w-7 md:h-7 text-yellow-300 shrink-0" />
-                  <span className="truncate">SOLD TO {assignedTeam.name.toUpperCase()}!</span>
-                  <Sparkles className="w-4 h-4 md:w-7 md:h-7 text-yellow-300 shrink-0" />
-                </div>
-              ) : isUnsold ? (
-                <div className="w-full bg-destructive text-destructive-foreground px-3 md:px-4 py-2 md:py-3 rounded-xl md:rounded-2xl font-black text-sm md:text-2xl shadow-lg">
-                  ❌ MARKED UNSOLD
-                </div>
-              ) : (
-                <div className="inline-flex items-center gap-1.5 bg-amber-500 text-slate-950 px-3 md:px-6 py-1 md:py-2 rounded-full font-black text-xs md:text-base shadow-lg">
-                  <Radio className="w-3 h-3 md:w-4 md:h-4 animate-pulse" />
-                  LIVE SPOTLIGHT
-                </div>
-              )}
-
-              {/* Avatar */}
-              <Avatar className="w-28 h-28 md:w-48 md:h-48 border-3 md:border-4 border-amber-400 shadow-2xl rounded-full flex-shrink-0">
-                <AvatarImage src={player.photoUrl || undefined} alt={player.name} className="object-cover" />
-                <AvatarFallback className="bg-amber-500/20 text-amber-400 text-3xl md:text-6xl font-black">
-                  {(player.name || 'P').slice(0, 2).toUpperCase()}
-                </AvatarFallback>
-              </Avatar>
-              {player.jerseyNumber && (
-                <Badge className="absolute bottom-20 md:bottom-40 right-16 md:right-32 bg-slate-950 border-2 border-amber-400 text-amber-300 font-mono text-xs md:text-base font-black px-2 md:px-3 py-0.5 md:py-1 rounded-full">
-                  #{player.jerseyNumber}
-                </Badge>
-              )}
-
-              {/* Player Info */}
-              <div className="text-center">
-                <div className="mb-1 md:mb-2 flex justify-center">{getRoleBadge(player.role)}</div>
-                <h1 className="text-2xl md:text-5xl font-black text-foreground tracking-tight truncate max-w-full px-1">
-                  {player.name}
+      <dialog
+        ref={tvDialogRef}
+        aria-labelledby="tv-stage-title"
+        onClose={() => setIsProjectorMode(false)}
+        className="open:flex flex-col m-0 p-3 md:p-6 w-full max-w-none h-[100dvh] max-h-none bg-slate-950 text-foreground border-0 backdrop:bg-slate-950/90 overflow-hidden"
+      >
+        {isProjectorMode && (
+          <>
+            {/* Compact Top Bar */}
+            <div className="flex items-center justify-between gap-3 pb-2.5 md:pb-3 border-b border-white/10 shrink-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <Tv className="w-5 h-5 md:w-6 md:h-6 text-amber-400 shrink-0" />
+                <h1
+                  id="tv-stage-title"
+                  className="text-sm md:text-lg font-black text-amber-400 tracking-tight truncate"
+                >
+                  KAPL 3.0 • LIVE STADIUM STAGE
                 </h1>
-                <div className="flex items-center justify-center gap-2 md:gap-4 text-xs md:text-base text-muted-foreground mt-1 md:mt-2 flex-wrap">
-                  {player.battingStyle && <span>🏏 {player.battingStyle}</span>}
-                  {player.bowlingStyle && <span>⚡ {player.bowlingStyle}</span>}
-                </div>
               </div>
-
-              {/* Base & Current Bid */}
-              <div className="w-full space-y-2 md:space-y-3">
-                <div className="bg-gradient-to-r from-amber-500/15 via-amber-500/10 to-amber-500/15 border-2 border-amber-500/40 rounded-2xl md:rounded-3xl px-3 md:px-6 py-2 md:py-4 shadow-2xl">
-                  <span className="text-[10px] md:text-xs text-amber-400 uppercase font-black tracking-wider block">
-                    Base Value
-                  </span>
-                  <span className="text-2xl md:text-5xl font-black text-amber-400 font-mono">
-                    {formatMoney(player.basePrice)}
-                  </span>
-                </div>
-
-                {currentBid && currentBid > player.basePrice && (
-                  <div className="bg-gradient-to-r from-cyan-500/15 via-cyan-500/10 to-cyan-500/15 border-2 border-cyan-500/40 rounded-2xl md:rounded-3xl px-3 md:px-6 py-2 md:py-4 shadow-2xl animate-pulse">
-                    <span className="text-[10px] md:text-xs text-cyan-400 uppercase font-black tracking-wider block">
-                      Current Bid
-                    </span>
-                    <span className="text-2xl md:text-5xl font-black text-cyan-400 font-mono">
-                      {formatMoney(currentBid)}
-                    </span>
-                  </div>
-                )}
+              <div className="flex items-center gap-2 shrink-0">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={toggleTvFullscreen}
+                  className="h-8 text-xs font-bold border-white/20 text-foreground hover:bg-white/10 gap-1.5"
+                >
+                  {isTvFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+                  <span className="hidden sm:inline">{isTvFullscreen ? 'Window' : 'Fullscreen'}</span>
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setIsProjectorMode(false)}
+                  className="h-8 text-xs font-bold border-white/20 text-foreground hover:bg-white/10 gap-1"
+                >
+                  <Minimize2 className="w-3.5 h-3.5" /> Exit
+                </Button>
               </div>
             </div>
 
-            {/* Right: Teams & Upcoming */}
-            <div className="flex flex-col gap-2 md:gap-3 flex-1 md:flex-shrink-0 md:w-1/2 min-h-0">
-              {/* Teams Purses - Scrollable on mobile, grid on desktop */}
-              <div className="flex-1 min-h-0 flex flex-col">
-                <p className="text-[10px] md:text-xs text-muted-foreground uppercase font-black tracking-wider mb-1.5 md:mb-2 shrink-0">
-                  FRANCHISE WALLETS
-                </p>
-                <div className="flex-1 overflow-y-auto min-h-0">
-                  <div className="grid grid-cols-3 md:grid-cols-4 gap-1 md:gap-2 auto-rows-min">
+            {/* 3-Column Centered Stadium Layout: Player dead-center on wide/TV screens */}
+            <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-6 items-stretch my-2 md:my-3 min-h-0 overflow-y-auto lg:overflow-hidden">
+              {/* CENTER HERO: Spotlight Player Card (Middle 6 cols on lg+, first on mobile) */}
+              <section
+                aria-label="Spotlight Player"
+                className="lg:col-span-6 lg:col-start-4 lg:row-start-1 flex flex-col items-center justify-center min-h-0 min-w-0"
+              >
+                <div className="w-full h-full flex flex-col items-center justify-center text-center rounded-3xl border-2 border-amber-500/35 bg-gradient-to-b from-slate-900/95 via-slate-900/75 to-amber-950/20 p-4 sm:p-6 md:p-8 shadow-2xl min-w-0">
+                  {/* Status Banner */}
+                  {isSold && assignedTeam ? (
+                    <div className="w-full max-w-xl bg-gradient-to-r from-emerald-600 via-teal-500 to-emerald-600 text-white px-4 py-2.5 md:py-3 rounded-2xl md:rounded-3xl font-black text-base md:text-2xl xl:text-3xl shadow-2xl flex items-center justify-center gap-2 animate-bounce">
+                      <Sparkles className="w-5 h-5 md:w-7 md:h-7 text-yellow-300 shrink-0" />
+                      <span className="truncate">SOLD TO {assignedTeam.name.toUpperCase()}!</span>
+                      <Sparkles className="w-5 h-5 md:w-7 md:h-7 text-yellow-300 shrink-0" />
+                    </div>
+                  ) : isUnsold ? (
+                    <div className="w-full max-w-xl bg-destructive text-destructive-foreground px-4 py-2.5 md:py-3 rounded-2xl font-black text-base md:text-2xl shadow-lg">
+                      ❌ MARKED UNSOLD
+                    </div>
+                  ) : (
+                    <div className="inline-flex items-center gap-2 bg-amber-500 text-slate-950 px-4 md:px-6 py-1.5 md:py-2 rounded-full font-black text-xs md:text-base shadow-lg">
+                      <Radio className="w-3.5 h-3.5 md:w-4 md:h-4 animate-pulse" />
+                      LIVE SPOTLIGHT
+                    </div>
+                  )}
+
+                  {/* Centered Avatar with Properly Anchored Jersey Badge */}
+                  <div className="relative my-3 md:my-5 shrink-0">
+                    <Avatar className="w-28 h-28 sm:w-36 sm:h-36 md:w-44 md:h-44 xl:w-52 xl:h-52 border-4 border-amber-400 shadow-2xl rounded-full">
+                      <AvatarImage src={player.photoUrl || undefined} alt={player.name} className="object-cover" />
+                      <AvatarFallback className="bg-amber-500/20 text-amber-400 text-3xl sm:text-4xl md:text-6xl font-black">
+                        {(player.name || 'P').slice(0, 2).toUpperCase()}
+                      </AvatarFallback>
+                    </Avatar>
+                    {player.jerseyNumber && (
+                      <Badge className="absolute -bottom-1 -right-1 bg-slate-950 border-2 border-amber-400 text-amber-300 font-mono text-xs md:text-base font-black px-2.5 py-0.5 rounded-full shadow-lg">
+                        #{player.jerseyNumber}
+                      </Badge>
+                    )}
+                  </div>
+
+                  {/* Player Info */}
+                  <div className="w-full min-w-0">
+                    <div className="mb-2 flex flex-wrap items-center justify-center gap-2">
+                      {getRoleBadge(player.role)}
+                      <Badge variant="outline" className="text-xs font-bold border-white/20 bg-white/[0.06]">
+                        {formatAgeGroup(inferAgeGroup(player.tournamentId || tournamentId, player.gender, player.ageGroup))}
+                      </Badge>
+                      {player.experience && (
+                        <Badge variant="outline" className="text-xs font-semibold border-amber-500/30 text-amber-300 bg-amber-500/10">
+                          {player.experience === 'veteran'
+                            ? 'Veteran (S1 & S2)'
+                            : player.experience === 'season_2'
+                              ? 'Season 2 Player'
+                              : player.experience === 'season_1'
+                                ? 'Season 1 Player'
+                                : 'New Player'}
+                        </Badge>
+                      )}
+                    </div>
+                    <h2 className="text-[clamp(1.75rem,1.2rem+2.1vw,3.5rem)] leading-tight font-black text-foreground tracking-tight break-words max-w-full px-2">
+                      {player.name}
+                    </h2>
+                    <div className="flex items-center justify-center gap-2 md:gap-3 text-xs md:text-base text-muted-foreground mt-2 flex-wrap">
+                      {player.battingStyle && (
+                        <span className="bg-white/[0.05] border border-white/10 px-3 py-1 rounded-lg font-medium">
+                          🏏 {player.battingStyle}
+                        </span>
+                      )}
+                      {player.bowlingStyle && (
+                        <span className="bg-white/[0.05] border border-white/10 px-3 py-1 rounded-lg font-medium">
+                          ⚡ {player.bowlingStyle}
+                        </span>
+                      )}
+                      {player.previousTeam && (
+                        <span className="bg-white/[0.05] border border-white/10 px-3 py-1 rounded-lg font-medium">
+                          🏟️ Prev: {player.previousTeam}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Base Value & Live / Sold Bid */}
+                  <div
+                    className={`w-full max-w-xl grid gap-3 mt-4 md:mt-6 ${
+                      isSold || (currentBid && currentBid > player.basePrice)
+                        ? 'grid-cols-1 sm:grid-cols-2'
+                        : 'grid-cols-1 max-w-sm'
+                    }`}
+                  >
+                    <div className="bg-gradient-to-r from-amber-500/15 via-amber-500/10 to-amber-500/15 border-2 border-amber-500/40 rounded-2xl px-4 py-3 md:py-4 shadow-xl">
+                      <span className="text-[10px] md:text-xs text-amber-400 uppercase font-black tracking-wider block">
+                        Base Value
+                      </span>
+                      <span className="text-[clamp(1.5rem,1rem+1.6vw,3rem)] font-black text-amber-400 font-mono">
+                        {formatMoney(player.basePrice)}
+                      </span>
+                    </div>
+
+                    {isSold && assignedTeam ? (
+                      <div className="bg-gradient-to-r from-emerald-500/20 via-emerald-500/10 to-emerald-500/20 border-2 border-emerald-500/50 rounded-2xl px-4 py-3 md:py-4 shadow-xl">
+                        <span className="text-[10px] md:text-xs text-emerald-400 uppercase font-black tracking-wider block">
+                          Final Sold Price
+                        </span>
+                        <span className="text-[clamp(1.5rem,1rem+1.6vw,3rem)] font-black text-emerald-400 font-mono">
+                          {formatMoney(player.soldPrice || player.basePrice)}
+                        </span>
+                      </div>
+                    ) : (
+                      currentBid &&
+                      currentBid > player.basePrice && (
+                        <div className="bg-gradient-to-r from-cyan-500/15 via-cyan-500/10 to-cyan-500/15 border-2 border-cyan-500/50 rounded-2xl px-4 py-3 md:py-4 shadow-xl animate-pulse">
+                          <span className="text-[10px] md:text-xs text-cyan-400 uppercase font-black tracking-wider block">
+                            {highestBidderTeamId
+                              ? `Leading • ${teams.find((t) => t.id === highestBidderTeamId)?.name || 'Team'}`
+                              : 'Current Bid'}
+                          </span>
+                          <span className="text-[clamp(1.5rem,1rem+1.6vw,3rem)] font-black text-cyan-400 font-mono">
+                            {formatMoney(currentBid)}
+                          </span>
+                        </div>
+                      )
+                    )}
+                  </div>
+                </div>
+              </section>
+
+              {/* LEFT RAIL: Franchise Wallets (Col 1-3 on lg+) */}
+              <aside
+                aria-label="Franchise Wallets"
+                className="lg:col-span-3 lg:col-start-1 lg:row-start-1 flex flex-col min-h-0 min-w-0 bg-white/[0.02] border border-white/10 rounded-3xl p-3 md:p-4"
+              >
+                <div className="flex items-center justify-between gap-2 pb-2 mb-2 border-b border-white/10 shrink-0">
+                  <p className="text-xs font-black text-amber-400 uppercase tracking-wider flex items-center gap-1.5">
+                    <Wallet className="w-3.5 h-3.5 shrink-0" /> Franchise Wallets
+                  </p>
+                  <Badge variant="outline" className="text-[10px] font-mono border-white/15">
+                    {teams.length} Teams
+                  </Badge>
+                </div>
+                <div className="flex-1 overflow-y-auto overscroll-contain min-h-0 pr-0.5">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-1 gap-2 auto-rows-min">
                     {teams.map((t) => {
                       const squadCount = t.players?.length || 0;
-                      const purse = t.remainingPurse !== undefined && squadCount === 0
-                        ? (t.initialPurse || 10000)
-                        : (t.remainingPurse ?? 10000);
+                      const purse =
+                        t.remainingPurse !== undefined && squadCount === 0
+                          ? t.initialPurse || 10000
+                          : t.remainingPurse ?? 10000;
                       const isLeading = highestBidderTeamId === t.id && !isSold;
                       return (
                         <div
                           key={t.id}
-                          className={`p-1.5 md:p-2 rounded-lg md:rounded-xl text-center transition-all ${
+                          className={`p-2.5 rounded-xl transition-all flex items-center justify-between gap-2 min-w-0 ${
                             isLeading
-                              ? 'bg-cyan-500/20 border-2 border-cyan-500/60 shadow-lg shadow-cyan-500/20'
+                              ? 'bg-cyan-500/20 border-2 border-cyan-500/60 shadow-lg shadow-cyan-500/15'
                               : 'bg-white/[0.04] border border-white/10'
                           }`}
                         >
-                          <p className="text-[10px] md:text-xs font-bold truncate text-foreground">{t.name}</p>
-                          <p className={`text-xs md:text-sm font-mono font-black mt-0.5 ${isLeading ? 'text-cyan-400' : 'text-amber-400'}`}>
+                          <div className="min-w-0 flex-1">
+                            <p className="text-xs md:text-sm font-bold truncate text-foreground">{t.name}</p>
+                            <p className="text-[10px] text-muted-foreground">
+                              Squad: {squadCount}/{t.maxSquadSize || 10}
+                              {isLeading && <span className="ml-1.5 text-cyan-400 font-black">• LEADING</span>}
+                            </p>
+                          </div>
+                          <p className={`text-sm md:text-base font-mono font-black shrink-0 ${isLeading ? 'text-cyan-400' : 'text-amber-400'}`}>
                             {formatMoney(purse)}
                           </p>
-                          <p className="text-[9px] md:text-[10px] text-muted-foreground">{squadCount}/10</p>
                         </div>
                       );
                     })}
                   </div>
                 </div>
-              </div>
+              </aside>
 
-              {/* Upcoming Queue */}
-              {upcomingCandidates.length > 0 && (
-                <div className="shrink-0 border-t border-white/10 pt-2 md:pt-3">
-                  <p className="text-[10px] md:text-xs text-muted-foreground uppercase font-black tracking-wider mb-1.5 md:mb-2">
-                    NEXT IN QUEUE
-                  </p>
-                  <div className="flex flex-col gap-1 md:gap-1.5 max-h-24 md:max-h-32 overflow-y-auto">
-                    {upcomingCandidates.map((p, idx) => (
-                      <div key={p.id} className="flex items-center gap-1.5 md:gap-2 px-2 py-1 rounded-lg bg-white/[0.04] border border-white/10 text-xs md:text-sm">
-                        <span className="font-black text-amber-400 text-[10px] md:text-xs">{idx + 1}.</span>
-                        <span className="font-bold truncate flex-1">{p.name}</span>
-                        <span className="text-muted-foreground shrink-0 text-[9px] md:text-xs">
-                          {formatMoney(p.basePrice)}
-                        </span>
-                      </div>
-                    ))}
+              {/* RIGHT RAIL: Upcoming Queue & Recent Drafts (Col 10-12 on lg+) */}
+              <aside
+                aria-label="Queue and Recent Drafts"
+                className="lg:col-span-3 lg:col-start-10 lg:row-start-1 flex flex-col gap-3 min-h-0 min-w-0 bg-white/[0.02] border border-white/10 rounded-3xl p-3 md:p-4"
+              >
+                <div className="grid grid-cols-2 gap-2 shrink-0">
+                  <div className="rounded-xl bg-white/[0.04] border border-white/10 p-2.5 text-center">
+                    <span className="text-[10px] text-muted-foreground uppercase font-bold block">Sold</span>
+                    <span className="text-base md:text-lg font-black font-mono text-emerald-400">
+                      {playerPool.filter((p) => p.auctionStatus === 'sold').length}/{playerPool.length}
+                    </span>
+                  </div>
+                  <div className="rounded-xl bg-white/[0.04] border border-white/10 p-2.5 text-center">
+                    <span className="text-[10px] text-muted-foreground uppercase font-bold block">Pending</span>
+                    <span className="text-base md:text-lg font-black font-mono text-amber-400">
+                      {playerPool.filter((p) => p.auctionStatus === 'pending').length}
+                    </span>
                   </div>
                 </div>
-              )}
-            </div>
-          </div>
 
-          {/* Bottom info bar */}
-          <div className="border-t border-white/10 pt-1.5 md:pt-2 shrink-0 text-center text-[10px] md:text-xs text-muted-foreground font-semibold">
-            {isSold && assignedTeam
-              ? `${player.name} acquired by ${assignedTeam.name} for ${formatMoney(player.soldPrice || player.basePrice)}`
-              : isUnsold
-              ? `${player.name} remains unsold`
-              : currentBid && highestBidderTeamId
-              ? `Current leading bid: ${formatMoney(currentBid)} by ${teams.find(t => t.id === highestBidderTeamId)?.name || 'Team'}`
-              : `Accepting bids for ${player.name} • Base: ${formatMoney(player.basePrice)}`
-            }
-          </div>
-        </div>
-      )}
+                <div className="flex-1 min-h-0 flex flex-col border-t border-white/10 pt-2.5">
+                  <p className="text-xs font-black text-muted-foreground uppercase tracking-wider mb-2 shrink-0 flex items-center gap-1.5">
+                    <Clock className="w-3.5 h-3.5 text-amber-400 shrink-0" /> Next in Queue
+                  </p>
+                  {upcomingCandidates.length > 0 ? (
+                    <div className="flex-1 overflow-y-auto overscroll-contain min-h-0 flex flex-col gap-1.5 pr-0.5">
+                      {upcomingCandidates.map((p, idx) => (
+                        <div
+                          key={p.id}
+                          className="flex items-center gap-2 px-2.5 py-2 rounded-xl bg-white/[0.04] border border-white/10 text-xs md:text-sm min-w-0"
+                        >
+                          <span className="font-black text-amber-400 text-xs shrink-0">{idx + 1}.</span>
+                          <div className="min-w-0 flex-1">
+                            <p className="font-bold truncate text-foreground">{p.name}</p>
+                            <p className="text-[10px] text-muted-foreground capitalize truncate">
+                              {formatPlayerRole(p.role)} • {formatAgeGroup(inferAgeGroup(p.tournamentId || tournamentId, p.gender, p.ageGroup))}
+                            </p>
+                          </div>
+                          <span className="font-mono font-bold text-amber-400 shrink-0 text-xs">
+                            {formatMoney(p.basePrice)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-muted-foreground italic">No more pending candidates in queue.</p>
+                  )}
+                </div>
+
+                {salesHistory.length > 0 && (
+                  <div className="shrink-0 border-t border-white/10 pt-2.5">
+                    <p className="text-xs font-black text-muted-foreground uppercase tracking-wider mb-2 flex items-center gap-1.5">
+                      <Sparkles className="w-3.5 h-3.5 text-amber-400 shrink-0" /> Recent Drafts
+                    </p>
+                    <div className="flex flex-col gap-1.5 max-h-40 overflow-y-auto overscroll-contain pr-0.5">
+                      {salesHistory.slice(0, 4).map((log, idx) => (
+                        <div
+                          key={log?.id || `tv-log-${idx}`}
+                          className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-white/[0.04] border border-white/10 text-xs min-w-0"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <p className="font-bold truncate text-foreground">{log.playerName}</p>
+                            <p className="text-[10px] text-muted-foreground truncate">
+                              {log.status === 'sold' ? log.teamName : 'Unsold'}
+                            </p>
+                          </div>
+                          <span
+                            className={`font-mono font-black shrink-0 ${
+                              log.status === 'sold' ? 'text-emerald-400' : 'text-destructive'
+                            }`}
+                          >
+                            {log.status === 'sold' ? formatMoney(log.amount) : 'UNSOLD'}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </aside>
+            </div>
+
+            {/* Bottom info bar */}
+            <div className="border-t border-white/10 pt-2 shrink-0 text-center text-xs text-muted-foreground font-semibold truncate">
+              {isSold && assignedTeam
+                ? `${player.name} acquired by ${assignedTeam.name} for ${formatMoney(player.soldPrice || player.basePrice)}`
+                : isUnsold
+                ? `${player.name} remains unsold`
+                : currentBid && highestBidderTeamId
+                ? `Current leading bid: ${formatMoney(currentBid)} by ${teams.find((t) => t.id === highestBidderTeamId)?.name || 'Team'}`
+                : `Accepting bids for ${player.name} • Base: ${formatMoney(player.basePrice)}`}
+            </div>
+          </>
+        )}
+      </dialog>
     </div>
   );
 }

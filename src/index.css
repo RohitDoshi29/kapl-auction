@@ -125,6 +125,13 @@
   h1, h2, h3, .font-display {
     font-family: 'Russo One', sans-serif;
   }
+  dialog:modal {
+    overscroll-behavior: contain;
+  }
+  dialog::backdrop {
+    overflow: hidden;
+    overscroll-behavior: contain;
+  }
 }
 
 @layer base {
