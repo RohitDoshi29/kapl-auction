@@ -14,7 +14,8 @@ const firebaseConfig = {
 
 export const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);
-export const firestore = getFirestore(app);
+const databaseId = import.meta.env.VITE_FIREBASE_DATABASE_ID || 'default';
+export const firestore = getFirestore(app, databaseId);
 export const storage = getStorage(app);
 
 // Connect to emulators only when explicitly opted-in via VITE_USE_FIREBASE_EMULATOR=true

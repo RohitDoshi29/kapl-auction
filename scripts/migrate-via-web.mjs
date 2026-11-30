@@ -21,9 +21,10 @@ const getArg = (flag) => {
 const inputFile = getArg('--input');
 const adminEmail = getArg('--email') || process.env.FIREBASE_ADMIN_EMAIL;
 const adminPassword = getArg('--password') || process.env.FIREBASE_ADMIN_PASSWORD;
+const databaseId = getArg('--db') || process.env.VITE_FIREBASE_DATABASE_ID || 'default';
 
 if (!inputFile || !fs.existsSync(inputFile)) {
-  console.error('❌ Usage: node scripts/migrate-via-web.mjs --input <export-file.json> [--email <admin-email> --password <pass>]');
+  console.error('❌ Usage: node scripts/migrate-via-web.mjs --input <export-file.json> [--email <admin-email> --password <pass>] [--db <database-id>]');
   process.exit(1);
 }
 
@@ -56,9 +57,9 @@ async function commitInChunks(db, ops) {
 
 async function migrateData() {
   try {
-    console.log('🔥 Initializing Firebase...');
+    console.log(`🔥 Initializing Firebase (database: ${databaseId})...`);
     const app = initializeApp(firebaseConfig);
-    const db = getFirestore(app);
+    const db = getFirestore(app, databaseId);
     const auth = getAuth(app);
 
     if (adminEmail && adminPassword) {
@@ -141,7 +142,7 @@ async function migrateData() {
   } catch (error) {
     console.error('❌ Migration failed:', error?.code || '', error?.message || error);
     if (String(error?.message || '').includes('does not exist') || error?.code === 'not-found') {
-      console.error('👉 Create the (default) Firestore database first in Firebase Console: https://console.firebase.google.com/project/kapl-auction/firestore');
+      console.error(`👉 Check that Firestore database "${databaseId}" exists in Firebase Console: https://console.firebase.google.com/project/${firebaseConfig.projectId}/firestore`);
     }
     process.exit(1);
   }
