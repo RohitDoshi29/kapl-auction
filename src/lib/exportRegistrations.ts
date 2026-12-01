@@ -1,6 +1,6 @@
 import * as XLSX from 'xlsx';
 import { PlayerRecord } from './cricketTypes';
-import { formatAgeGroup, getTournamentPlayerId, inferAgeGroup } from './utils';
+import { formatAgeGroup, formatPlayerExperience, getPlayerStatusLabel, getTournamentPlayerId, inferAgeGroup } from './utils';
 import { firestore } from '@/integrations/firebase/client';
 import { collection, getDocs } from 'firebase/firestore';
 
@@ -14,6 +14,8 @@ export interface RegistrationExportRow {
   'Jersey Number': string | number;
   'Gender': string;
   'Age Group': string;
+  'Player Status': string;
+  'Previous Team': string;
   'Tournament': string;
   'Base Price (₹)': number;
   'Auction Status': string;
@@ -343,6 +345,9 @@ export async function getAllStoredRegistrations(): Promise<RegistrationExportRow
     const resolvedTourn = record.tournamentId || record.tournament_id;
     const resolvedGender = record.gender || (resolvedTourn === 'kapl-3-womens' ? 'Female' : 'Male');
     const resolvedAgeGroup = formatAgeGroup(inferAgeGroup(resolvedTourn, resolvedGender, record.ageGroup || record.age_group));
+    const resolvedStatus = getPlayerStatusLabel(record.playerStatus || record.player_status, record.experience);
+    const resolvedExp = formatPlayerExperience(record.experience);
+    const statusLabel = resolvedExp ? `${resolvedStatus} (${resolvedExp})` : resolvedStatus;
 
     const row: RegistrationExportRow = {
       'Player Name': name,
@@ -354,6 +359,8 @@ export async function getAllStoredRegistrations(): Promise<RegistrationExportRow
       'Jersey Number': record.jerseyNumber ?? record.jersey_number ?? existing?.['Jersey Number'] ?? 'N/A',
       'Gender': String(resolvedGender).toUpperCase(),
       'Age Group': existing?.['Age Group'] || resolvedAgeGroup,
+      'Player Status': existing?.['Player Status'] || statusLabel,
+      'Previous Team': record.previousTeam || record.previous_team || existing?.['Previous Team'] || 'N/A',
       'Tournament': getTournamentLabel(resolvedTourn),
       'Base Price (₹)': Number(record.basePrice || record.base_price || 100),
       'Auction Status': (record.auctionStatus || record.auction_status || 'pending').toUpperCase(),

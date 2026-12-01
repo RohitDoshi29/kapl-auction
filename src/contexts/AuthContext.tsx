@@ -383,7 +383,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       'Player';
     const defaultPhoto = userObj.photoURL || meta.avatar_url || meta.picture || '';
 
-    let localProfile: Partial<UserProfile> = {};
+    let localProfile: Partial<UserProfile> & { accountType?: string } = {};
     try {
       const raw =
         localStorage.getItem(`kapl_profile_${userObj.id}`) ||
@@ -410,11 +410,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           dbPlayer = { id: firstDoc.id, ...firstDoc.data() };
         }
       }
+      if (!dbPlayer && userObj.email) {
+        const cleanEmail = userObj.email.toLowerCase().trim();
+        const emailPlayerSnap = await getDocs(
+          query(collection(firestore, 'players'), where('email', '==', cleanEmail))
+        );
+        if (!emailPlayerSnap.empty) {
+          const firstDoc = emailPlayerSnap.docs[0];
+          dbPlayer = { id: firstDoc.id, ...firstDoc.data() };
+        }
+      }
     } catch (e) {
       console.warn('Could not query Firestore players collection for user profile:', e);
     }
 
-    if (!dbPlayer && isValidUuid(userObj.id)) {
+    const explicitAccountType = localProfile.accountType || meta.account_type;
+    if (!dbPlayer && isValidUuid(userObj.id) && (explicitAccountType === 'player' || explicitAccountType === 'captain')) {
       try {
         const genId = localProfile.playerId || `p_u_${userObj.id.replace(/[^a-zA-Z0-9]/g, '').slice(0, 10)}`;
         const pTournament = localProfile.tournamentId || meta.tournament_id || 'kapl-3-mens';

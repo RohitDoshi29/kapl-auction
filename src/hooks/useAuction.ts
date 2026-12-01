@@ -50,6 +50,7 @@ function mapFirestorePlayerDoc(p: any, fallbackTournamentId: string): PlayerReco
     mobileNumber: p.mobile_number ?? p.mobileNumber ?? null,
     gender,
     ageGroup: inferAgeGroup(tId, gender, p.age_group || p.ageGroup),
+    playerStatus: p.player_status || p.playerStatus || undefined,
     experience: p.experience || undefined,
     previousTeam: p.previous_team || p.previousTeam || undefined,
     pastAchievements: p.past_achievements || p.pastAchievements || undefined,

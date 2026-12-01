@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, lazy, Suspense } from 'react';
 import { AgeGroup, PlayerRecord, Team, PlayerRole } from '@/lib/cricketTypes';
-import { formatAgeGroup, formatPlayerRole, formatMoney, inferAgeGroup } from '@/lib/utils';
+import { formatAgeGroup, formatPlayerExperience, formatPlayerRole, formatMoney, getPlayerStatusLabel, inferAgeGroup } from '@/lib/utils';
 import { AUCTION_CATEGORIES, AuctionSaleLog } from '@/hooks/useAuction';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -754,7 +754,7 @@ export function AdminAuctionDesk({
                     <div className="flex items-start justify-between gap-2.5">
                       <div className="flex items-center gap-2.5 min-w-0">
                         <Avatar className="w-10 h-10 rounded-xl border border-white/10 shrink-0">
-                          <AvatarImage src={p.photoUrl || undefined} alt={p.name} />
+                          <AvatarImage src={p.photoUrl || undefined} alt={p.name} loading="lazy" className="object-cover" />
                           <AvatarFallback className="text-xs font-black bg-muted">
                             {(p.name || 'P').slice(0, 2).toUpperCase()}
                           </AvatarFallback>
@@ -763,6 +763,11 @@ export function AdminAuctionDesk({
                           <p className="font-bold text-sm text-foreground truncate">{p.name}</p>
                           <p className="text-[11px] text-muted-foreground capitalize truncate">
                             {formatPlayerRole(p.role)} • Base {formatMoney(p.basePrice)}
+                          </p>
+                          <p className="text-[10px] text-muted-foreground/90 truncate">
+                            {getPlayerStatusLabel(p.playerStatus, p.experience)}
+                            {formatPlayerExperience(p.experience) ? ` (${formatPlayerExperience(p.experience)})` : ''}
+                            {p.previousTeam ? ` • Prev: ${p.previousTeam}` : ''}
                           </p>
                           {assignedTeam && (
                             <p className="text-[11px] font-semibold text-emerald-400 truncate mt-0.5">
@@ -876,14 +881,18 @@ export function AdminAuctionDesk({
                         <td className="py-3 px-4">
                           <div className="flex items-center gap-2.5">
                             <Avatar className="w-8 h-8 rounded-lg border border-white/10">
-                              <AvatarImage src={p.photoUrl || undefined} alt={p.name} />
+                              <AvatarImage src={p.photoUrl || undefined} alt={p.name} loading="lazy" className="object-cover" />
                               <AvatarFallback className="text-[10px] font-black bg-muted">
                                 {(p.name || 'P').slice(0, 2).toUpperCase()}
                               </AvatarFallback>
                             </Avatar>
                             <div>
                               <span className="font-bold text-foreground block text-xs">{p.name}</span>
-                              <span className="text-[10px] text-muted-foreground font-mono">{p.id}</span>
+                              <span className="text-[10px] text-muted-foreground block">
+                                {getPlayerStatusLabel(p.playerStatus, p.experience)}
+                                {formatPlayerExperience(p.experience) ? ` • ${formatPlayerExperience(p.experience)}` : ''}
+                                {p.previousTeam ? ` • Prev: ${p.previousTeam}` : ''}
+                              </span>
                             </div>
                           </div>
                         </td>

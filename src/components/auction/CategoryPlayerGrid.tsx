@@ -1,6 +1,6 @@
 import { useState, useMemo } from 'react';
 import { AgeGroup, PlayerRecord, Team, PlayerRole } from '@/lib/cricketTypes';
-import { formatAgeGroup, formatPlayerRole, formatMoney, inferAgeGroup } from '@/lib/utils';
+import { formatAgeGroup, formatPlayerExperience, formatPlayerRole, formatMoney, getPlayerStatusLabel, inferAgeGroup } from '@/lib/utils';
 import { AUCTION_CATEGORIES } from '@/hooks/useAuction';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -234,7 +234,7 @@ export function CategoryPlayerGrid({
                   >
                     <div className="flex items-center gap-3 min-w-0">
                       <Avatar className="w-11 h-11 border border-white/10 shrink-0 shadow-xs">
-                        <AvatarImage src={player.photoUrl || undefined} alt={player.name} />
+                        <AvatarImage src={player.photoUrl || undefined} alt={player.name} loading="lazy" className="object-cover" />
                         <AvatarFallback className="bg-amber-500/10 text-amber-400 text-xs font-black">
                           {(player.name || 'P').slice(0, 2).toUpperCase()}
                         </AvatarFallback>
@@ -254,6 +254,12 @@ export function CategoryPlayerGrid({
 
                         <span className="text-[11px] text-muted-foreground block truncate capitalize">
                           {formatPlayerRole(player.role)} • {formatAgeGroup(inferAgeGroup(player.tournamentId, player.gender, player.ageGroup))} • Base: {formatMoney(player.basePrice)}
+                        </span>
+
+                        <span className="text-[10px] text-muted-foreground/90 block truncate">
+                          {getPlayerStatusLabel(player.playerStatus, player.experience)}
+                          {formatPlayerExperience(player.experience) ? ` (${formatPlayerExperience(player.experience)})` : ''}
+                          {player.previousTeam ? ` • Prev: ${player.previousTeam}` : ''}
                         </span>
 
                         {isSold && assignedTeam && (
@@ -309,7 +315,7 @@ export function CategoryPlayerGrid({
 
             <div className="flex items-center gap-3.5 pt-1">
               <Avatar className="w-16 h-16 border-2 border-amber-400/50 shadow-md">
-                <AvatarImage src={previewPlayer?.photoUrl || undefined} alt={previewPlayer?.name} />
+                <AvatarImage src={previewPlayer?.photoUrl || undefined} alt={previewPlayer?.name} className="object-cover" />
                 <AvatarFallback className="bg-amber-500/20 text-amber-300 font-black text-xl">
                   {(previewPlayer?.name || 'P').slice(0, 2).toUpperCase()}
                 </AvatarFallback>
@@ -347,6 +353,23 @@ export function CategoryPlayerGrid({
                   </span>
                   <span className="font-semibold text-foreground">
                     ⚡ {previewPlayer.bowlingStyle || 'Right-arm medium'}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-[10px] text-muted-foreground uppercase font-bold block">
+                    Player Status
+                  </span>
+                  <span className="font-semibold text-foreground">
+                    {getPlayerStatusLabel(previewPlayer.playerStatus, previewPlayer.experience)}
+                    {formatPlayerExperience(previewPlayer.experience) ? ` (${formatPlayerExperience(previewPlayer.experience)})` : ''}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-[10px] text-muted-foreground uppercase font-bold block">
+                    Previous Team
+                  </span>
+                  <span className="font-semibold text-amber-300">
+                    {previewPlayer.previousTeam || '—'}
                   </span>
                 </div>
               </div>

@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useRef, lazy, Suspense } from 'react';
 import { PlayerRecord, Team, PlayerRole } from '@/lib/cricketTypes';
-import { formatAgeGroup, formatPlayerRole, formatMoney, inferAgeGroup } from '@/lib/utils';
+import { formatAgeGroup, formatPlayerExperience, formatPlayerRole, formatMoney, getPlayerStatusLabel, inferAgeGroup } from '@/lib/utils';
 import { useAuth } from '@/contexts/AuthContext';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -531,7 +531,12 @@ export function SinglePlayerAuctionStage({
             <div className="lg:col-span-5 flex flex-col items-center text-center space-y-4 border-b lg:border-b-0 lg:border-r border-white/10 pb-6 lg:pb-0 lg:pr-6">
               <div className="relative">
                 <Avatar className="w-28 h-28 sm:w-36 sm:h-36 md:w-44 md:h-44 border-4 border-amber-500/30 shadow-2xl rounded-full">
-                  <AvatarImage src={player.photoUrl || undefined} alt={player.name} className="object-cover" />
+                  <AvatarImage
+                    src={player.photoUrl || undefined}
+                    alt={player.name}
+                    className="object-cover"
+                    {...({ fetchpriority: 'high' } as Record<string, string>)}
+                  />
                   <AvatarFallback className="bg-amber-500/10 text-amber-400 text-3xl sm:text-4xl md:text-5xl font-black">
                     {(player.name || 'P').slice(0, 2).toUpperCase()}
                   </AvatarFallback>
@@ -549,6 +554,21 @@ export function SinglePlayerAuctionStage({
                   <Badge variant="outline" className="text-[10px] font-bold border-white/15 bg-white/[0.04]">
                     {formatAgeGroup(inferAgeGroup(player.tournamentId || tournamentId, player.gender, player.ageGroup))}
                   </Badge>
+                  <Badge
+                    variant="outline"
+                    className={`text-[10px] font-bold ${
+                      getPlayerStatusLabel(player.playerStatus, player.experience) === 'Old Player'
+                        ? 'border-cyan-500/40 text-cyan-300 bg-cyan-500/10'
+                        : 'border-white/15 text-muted-foreground bg-white/[0.04]'
+                    }`}
+                  >
+                    {getPlayerStatusLabel(player.playerStatus, player.experience)}
+                  </Badge>
+                  {formatPlayerExperience(player.experience) && (
+                    <Badge variant="outline" className="text-[10px] font-semibold border-amber-500/30 text-amber-300 bg-amber-500/10">
+                      {formatPlayerExperience(player.experience)}
+                    </Badge>
+                  )}
                 </div>
                 <h2 className="text-2xl sm:text-3xl md:text-4xl font-black text-foreground tracking-tight break-words">
                   {player.name}
@@ -562,6 +582,11 @@ export function SinglePlayerAuctionStage({
                   {player.bowlingStyle && (
                     <span className="bg-white/[0.04] border border-white/10 px-2.5 py-1 rounded-md font-medium">
                       ⚡ {player.bowlingStyle}
+                    </span>
+                  )}
+                  {player.previousTeam && (
+                    <span className="bg-amber-500/10 border border-amber-500/25 text-amber-300 px-2.5 py-1 rounded-md font-semibold">
+                      🏟️ Prev: {player.previousTeam}
                     </span>
                   )}
                 </div>
@@ -602,6 +627,19 @@ export function SinglePlayerAuctionStage({
                   <span>Candidate Pool:</span>
                   <span className="font-semibold text-amber-400 capitalize">{formatPlayerRole(player.role)} ({playerPool.length} Pool)</span>
                 </div>
+                <div className="flex justify-between items-center text-[11px]">
+                  <span>Player History:</span>
+                  <span className="font-semibold text-foreground">
+                    {getPlayerStatusLabel(player.playerStatus, player.experience)}
+                    {formatPlayerExperience(player.experience) ? ` (${formatPlayerExperience(player.experience)})` : ''}
+                  </span>
+                </div>
+                {player.previousTeam && (
+                  <div className="flex justify-between items-center text-[11px]">
+                    <span>Previous Team:</span>
+                    <span className="font-semibold text-amber-300">{player.previousTeam}</span>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -1300,7 +1338,12 @@ export function SinglePlayerAuctionStage({
                   {/* Centered Avatar with Properly Anchored Jersey Badge */}
                   <div className="relative my-3 md:my-5 shrink-0">
                     <Avatar className="w-28 h-28 sm:w-36 sm:h-36 md:w-44 md:h-44 xl:w-52 xl:h-52 border-4 border-amber-400 shadow-2xl rounded-full">
-                      <AvatarImage src={player.photoUrl || undefined} alt={player.name} className="object-cover" />
+                      <AvatarImage
+                        src={player.photoUrl || undefined}
+                        alt={player.name}
+                        className="object-cover"
+                        {...({ fetchpriority: 'high' } as Record<string, string>)}
+                      />
                       <AvatarFallback className="bg-amber-500/20 text-amber-400 text-3xl sm:text-4xl md:text-6xl font-black">
                         {(player.name || 'P').slice(0, 2).toUpperCase()}
                       </AvatarFallback>
@@ -1319,15 +1362,19 @@ export function SinglePlayerAuctionStage({
                       <Badge variant="outline" className="text-xs font-bold border-white/20 bg-white/[0.06]">
                         {formatAgeGroup(inferAgeGroup(player.tournamentId || tournamentId, player.gender, player.ageGroup))}
                       </Badge>
-                      {player.experience && (
+                      <Badge
+                        variant="outline"
+                        className={`text-xs font-bold ${
+                          getPlayerStatusLabel(player.playerStatus, player.experience) === 'Old Player'
+                            ? 'border-cyan-500/40 text-cyan-300 bg-cyan-500/10'
+                            : 'border-white/20 text-foreground bg-white/[0.06]'
+                        }`}
+                      >
+                        {getPlayerStatusLabel(player.playerStatus, player.experience)}
+                      </Badge>
+                      {formatPlayerExperience(player.experience) && (
                         <Badge variant="outline" className="text-xs font-semibold border-amber-500/30 text-amber-300 bg-amber-500/10">
-                          {player.experience === 'veteran'
-                            ? 'Veteran (S1 & S2)'
-                            : player.experience === 'season_2'
-                              ? 'Season 2 Player'
-                              : player.experience === 'season_1'
-                                ? 'Season 1 Player'
-                                : 'New Player'}
+                          {formatPlayerExperience(player.experience)}
                         </Badge>
                       )}
                     </div>

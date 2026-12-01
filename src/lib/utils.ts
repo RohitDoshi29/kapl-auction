@@ -60,6 +60,32 @@ export function formatAgeGroup(ageGroup?: string | null): string {
   }
 }
 
+export function getPlayerStatusLabel(
+  playerStatus?: string | null,
+  experience?: string | null,
+): 'New Player' | 'Old Player' {
+  if (playerStatus === 'Old Player' || playerStatus === 'New Player') {
+    return playerStatus;
+  }
+  if (experience === 'season_1' || experience === 'season_2' || experience === 'veteran') {
+    return 'Old Player';
+  }
+  return 'New Player';
+}
+
+export function formatPlayerExperience(experience?: string | null): string | null {
+  switch (experience) {
+    case 'veteran':
+      return 'Season 1 & 2';
+    case 'season_2':
+      return 'Season 2';
+    case 'season_1':
+      return 'Season 1';
+    default:
+      return null;
+  }
+}
+
 /**
  * Strip `undefined` fields recursively so Firestore never rejects writes.
  */

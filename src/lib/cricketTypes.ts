@@ -92,6 +92,7 @@ export interface PlayerRecord {
   mobileNumber?: string | null;
   gender?: 'male' | 'female' | string;
   ageGroup?: AgeGroup;
+  playerStatus?: string;
   experience?: 'new' | 'season_2' | 'season_1' | 'veteran';
   previousTeam?: string;
   pastAchievements?: string;
