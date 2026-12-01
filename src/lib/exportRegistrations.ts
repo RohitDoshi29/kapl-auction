@@ -446,6 +446,8 @@ export async function exportRegistrationsToExcel(providedRows?: RegistrationExpo
         'Jersey Number': '-',
         'Gender': '-',
         'Age Group': '-',
+        'Player Status': '-',
+        'Previous Team': '-',
         'Tournament': "KAPL 3.0 Men's & Women's",
         'Base Price (₹)': 100,
         'Auction Status': 'PENDING',
@@ -475,6 +477,8 @@ export async function exportRegistrationsToExcel(providedRows?: RegistrationExpo
     { wch: 14 }, // Jersey Number
     { wch: 10 }, // Gender
     { wch: 12 }, // Age Group
+    { wch: 22 }, // Player Status
+    { wch: 20 }, // Previous Team
     { wch: 24 }, // Tournament
     { wch: 14 }, // Base Price
     { wch: 15 }, // Auction Status

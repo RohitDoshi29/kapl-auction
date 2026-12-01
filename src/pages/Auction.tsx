@@ -9,6 +9,7 @@ import { CategoryPlayerGrid } from '@/components/auction/CategoryPlayerGrid';
 import { TeamPurseList } from '@/components/auction/TeamPurseList';
 import { AdminAuctionDesk } from '@/components/auction/AdminAuctionDesk';
 import { ExportRegistrationsDialog } from '@/components/cricket/ExportRegistrationsDialog';
+import { ClearPlayersDialog } from '@/components/auction/ClearPlayersDialog';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -39,6 +40,8 @@ export default function Auction() {
     isAdmin,
     selectedCategory,
     setSelectedCategory,
+    selectedAgeGroup,
+    setSelectedAgeGroup,
     spotlightPlayer,
     nextPlayer,
     placeBid,
@@ -145,8 +148,10 @@ export default function Auction() {
 
             {isAdmin && (
               <>
-                <AlertDialog>
-                  <AlertDialogTrigger asChild>
+                <ClearPlayersDialog
+                  playerCount={playerPool.length}
+                  onConfirm={handleClearAllPlayers}
+                  trigger={
                     <Button
                       size="sm"
                       variant="outline"
@@ -157,25 +162,8 @@ export default function Auction() {
                       <span className="hidden sm:inline">Clear Players</span>
                       <span className="sm:hidden">Clear</span>
                     </Button>
-                  </AlertDialogTrigger>
-                  <AlertDialogContent>
-                    <AlertDialogHeader>
-                      <AlertDialogTitle>Remove All Players from Auction?</AlertDialogTitle>
-                      <AlertDialogDescription>
-                        This will permanently delete all {playerPool.length} player{playerPool.length === 1 ? '' : 's'} from this auction division, empty team squads, and restore every franchise purse to ₹10,000.
-                      </AlertDialogDescription>
-                    </AlertDialogHeader>
-                    <AlertDialogFooter>
-                      <AlertDialogCancel>Cancel</AlertDialogCancel>
-                      <AlertDialogAction
-                        onClick={handleClearAllPlayers}
-                        className="bg-rose-600 hover:bg-rose-700 text-white font-bold"
-                      >
-                        Remove All Players
-                      </AlertDialogAction>
-                    </AlertDialogFooter>
-                  </AlertDialogContent>
-                </AlertDialog>
+                  }
+                />
 
                 <AlertDialog>
                   <AlertDialogTrigger asChild>
@@ -299,6 +287,7 @@ export default function Auction() {
               isAdmin={isAdmin}
               tournamentId={activeTournamentId}
               selectedCategory={selectedCategory}
+              selectedAgeGroup={selectedAgeGroup}
               onAddPlayer={isAdmin ? addPlayerToAuction : undefined}
               onResetAuction={isAdmin ? handleResetAuctionData : undefined}
               onNext={isAdmin ? () => nextPlayer('next') : undefined}
@@ -323,9 +312,11 @@ export default function Auction() {
                 players={playerPool}
                 teams={teams}
                 selectedCategory={selectedCategory}
+                selectedAgeGroup={selectedAgeGroup}
                 selectedPlayerId={currentPlayer?.id}
                 isAdmin={isAdmin}
                 onSelectCategory={setSelectedCategory}
+                onSelectAgeGroup={setSelectedAgeGroup}
                 onSelectPlayer={isAdmin ? (p) => spotlightPlayer(p) : undefined}
               />
             </div>
@@ -337,9 +328,11 @@ export default function Auction() {
               players={playerPool}
               teams={teams}
               selectedCategory={selectedCategory}
+              selectedAgeGroup={selectedAgeGroup}
               selectedPlayerId={currentPlayer?.id}
               isAdmin={isAdmin}
               onSelectCategory={setSelectedCategory}
+              onSelectAgeGroup={setSelectedAgeGroup}
               onSelectPlayer={isAdmin ? (p) => {
                 spotlightPlayer(p);
                 setActiveTab('spotlight');
@@ -360,6 +353,8 @@ export default function Auction() {
                 teams={teams}
                 currentPlayer={currentPlayer}
                 tournamentId={activeTournamentId}
+                selectedAgeGroup={selectedAgeGroup}
+                onSelectAgeGroup={setSelectedAgeGroup}
                 onAddPlayer={addPlayerToAuction}
                 onSpotlightPlayer={spotlightPlayer}
                 onDecideSold={adminDecideSold}

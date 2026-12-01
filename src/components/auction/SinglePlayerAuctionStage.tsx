@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useRef, lazy, Suspense } from 'react';
-import { PlayerRecord, Team, PlayerRole } from '@/lib/cricketTypes';
+import { AgeGroup, PlayerRecord, Team, PlayerRole } from '@/lib/cricketTypes';
 import { formatAgeGroup, formatPlayerExperience, formatPlayerRole, formatMoney, getPlayerStatusLabel, inferAgeGroup } from '@/lib/utils';
 import { useAuth } from '@/contexts/AuthContext';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -45,6 +45,7 @@ interface SinglePlayerAuctionStageProps {
   isAdmin?: boolean;
   tournamentId?: string;
   selectedCategory?: PlayerRole | 'all';
+  selectedAgeGroup?: AgeGroup | 'all';
   selectedPlayerId?: string;
   onAddPlayer?: (data: any) => Promise<any>;
   onResetAuction?: () => void;
@@ -68,6 +69,7 @@ export function SinglePlayerAuctionStage({
   isAdmin = false,
   tournamentId = 'kapl-3-mens',
   selectedCategory = 'all',
+  selectedAgeGroup = 'all',
   onAddPlayer,
   onResetAuction,
   onNext = () => {},
@@ -1279,6 +1281,7 @@ export function SinglePlayerAuctionStage({
         teams={teams}
         tournamentId={tournamentId}
         selectedCategory={selectedCategory}
+        selectedAgeGroup={selectedAgeGroup}
         isAdmin={isAdmin}
         onPrev={onPrev}
         onNext={onNext}

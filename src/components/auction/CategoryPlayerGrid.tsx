@@ -22,9 +22,11 @@ interface CategoryPlayerGridProps {
   players: PlayerRecord[];
   teams: Team[];
   selectedCategory: PlayerRole | 'all';
+  selectedAgeGroup?: AgeGroup | 'all';
   selectedPlayerId?: string;
   isAdmin?: boolean;
   onSelectCategory: (role: PlayerRole | 'all') => void;
+  onSelectAgeGroup?: (ageGroup: AgeGroup | 'all') => void;
   onSelectPlayer?: (player: PlayerRecord) => void;
 }
 
@@ -32,14 +34,21 @@ export function CategoryPlayerGrid({
   players = [],
   teams = [],
   selectedCategory,
+  selectedAgeGroup: propSelectedAgeGroup,
   selectedPlayerId,
   isAdmin = false,
   onSelectCategory,
+  onSelectAgeGroup,
   onSelectPlayer,
 }: CategoryPlayerGridProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'sold' | 'unsold'>('all');
-  const [ageGroupFilter, setAgeGroupFilter] = useState<AgeGroup | 'all'>('all');
+  const [localAgeGroupFilter, setLocalAgeGroupFilter] = useState<AgeGroup | 'all'>('all');
+  const ageGroupFilter = propSelectedAgeGroup !== undefined ? propSelectedAgeGroup : localAgeGroupFilter;
+  const setAgeGroupFilter = (ag: AgeGroup | 'all') => {
+    setLocalAgeGroupFilter(ag);
+    onSelectAgeGroup?.(ag);
+  };
   const [previewPlayer, setPreviewPlayer] = useState<PlayerRecord | null>(null);
 
   // Filter players by selected category, status, ageGroup, and search query

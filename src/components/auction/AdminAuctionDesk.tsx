@@ -43,6 +43,7 @@ import {
 import { toast } from 'sonner';
 const AddPlayerModal = lazy(() => import('@/components/auction/AddPlayerModal'));
 import { ExportRegistrationsDialog } from '@/components/cricket/ExportRegistrationsDialog';
+import { ClearPlayersDialog } from '@/components/auction/ClearPlayersDialog';
 
 interface AdminAuctionDeskProps {
   playerPool: PlayerRecord[];
@@ -74,6 +75,8 @@ interface AdminAuctionDeskProps {
   onCancelAutoAdvance?: () => void;
   isAutoAdvanceEnabled?: boolean;
   onToggleAutoAdvance?: (val: boolean) => void;
+  selectedAgeGroup?: AgeGroup | 'all';
+  onSelectAgeGroup?: (ag: AgeGroup | 'all') => void;
   salesHistory: AuctionSaleLog[];
 }
 
@@ -95,6 +98,8 @@ export function AdminAuctionDesk({
   onCancelAutoAdvance,
   isAutoAdvanceEnabled = true,
   onToggleAutoAdvance,
+  selectedAgeGroup: propSelectedAgeGroup,
+  onSelectAgeGroup,
   salesHistory,
 }: AdminAuctionDeskProps) {
   // Bidding & Hammer Controls
@@ -105,7 +110,12 @@ export function AdminAuctionDesk({
   // Queue Filters
   const [selectedRole, setSelectedRole] = useState<string>('all');
   const [selectedStatus, setSelectedStatus] = useState<string>('all');
-  const [selectedAgeGroup, setSelectedAgeGroup] = useState<AgeGroup | 'all'>('all');
+  const [localSelectedAgeGroup, setLocalSelectedAgeGroup] = useState<AgeGroup | 'all'>('all');
+  const selectedAgeGroup = propSelectedAgeGroup !== undefined ? propSelectedAgeGroup : localSelectedAgeGroup;
+  const setSelectedAgeGroup = (ag: AgeGroup | 'all') => {
+    setLocalSelectedAgeGroup(ag);
+    onSelectAgeGroup?.(ag);
+  };
   const [searchQuery, setSearchQuery] = useState<string>('');
 
   // Keep price & team selection synced with active player and current tournament division
@@ -292,8 +302,10 @@ export function AdminAuctionDesk({
             </AlertDialog>
 
             {onClearAllPlayers && (
-              <AlertDialog>
-                <AlertDialogTrigger asChild>
+              <ClearPlayersDialog
+                playerCount={playerPool.length}
+                onConfirm={onClearAllPlayers}
+                trigger={
                   <Button
                     size="sm"
                     variant="outline"
@@ -302,22 +314,8 @@ export function AdminAuctionDesk({
                   >
                     <Trash2 className="w-3 h-3 shrink-0" /> Clear
                   </Button>
-                </AlertDialogTrigger>
-                <AlertDialogContent>
-                  <AlertDialogHeader>
-                    <AlertDialogTitle>Remove All {playerPool.length} Players?</AlertDialogTitle>
-                    <AlertDialogDescription>
-                      This permanently removes all players from this division&apos;s auction queue, clears all team squads, and restores every franchise purse to ₹10,000.
-                    </AlertDialogDescription>
-                  </AlertDialogHeader>
-                  <AlertDialogFooter>
-                    <AlertDialogCancel>Cancel</AlertDialogCancel>
-                    <AlertDialogAction onClick={onClearAllPlayers} className="bg-rose-600 hover:bg-rose-700 text-white font-bold">
-                      Remove All Players
-                    </AlertDialogAction>
-                  </AlertDialogFooter>
-                </AlertDialogContent>
-              </AlertDialog>
+                }
+              />
             )}
           </div>
         </Card>

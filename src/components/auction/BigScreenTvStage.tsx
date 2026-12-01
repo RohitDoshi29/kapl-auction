@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode, type RefObject } from 'react';
-import { PlayerRecord, PlayerRole, Team } from '@/lib/cricketTypes';
+import { AgeGroup, PlayerRecord, PlayerRole, Team } from '@/lib/cricketTypes';
 import {
   formatAgeGroup,
   formatMoney,
@@ -39,6 +39,7 @@ interface BigScreenTvStageProps {
   teams: Team[];
   tournamentId: string;
   selectedCategory?: PlayerRole | 'all';
+  selectedAgeGroup?: AgeGroup | 'all';
   isAdmin?: boolean;
   onPrev?: () => void;
   onNext?: () => void;
@@ -70,6 +71,7 @@ export function BigScreenTvStage({
   teams,
   tournamentId,
   selectedCategory = 'all',
+  selectedAgeGroup = 'all',
   isAdmin = false,
   onPrev,
   onNext,
@@ -123,16 +125,19 @@ export function BigScreenTvStage({
     return { soldCount: sold, pendingCount: pending, totalPlayers: total };
   }, [playerPool]);
 
-  // Sync queue with active round category while keeping the spotlighted player highlighted at #1
+  // Sync queue with active round category & age group while keeping spotlighted player highlighted at #1
   const auctionQueue = useMemo(() => {
     const pendingOthers = playerPool.filter(
       (item) =>
         item.auctionStatus === 'pending' &&
         item.id !== player.id &&
-        (selectedCategory === 'all' || item.role === selectedCategory),
+        (selectedCategory === 'all' || item.role === selectedCategory) &&
+        (selectedAgeGroup === 'all' ||
+          inferAgeGroup(item.tournamentId || tournamentId, item.gender, item.ageGroup) ===
+            selectedAgeGroup),
     );
     return [player, ...pendingOthers];
-  }, [playerPool, player, selectedCategory]);
+  }, [playerPool, player, selectedCategory, selectedAgeGroup, tournamentId]);
 
   // Real application events only — never fabricate bid activity
   const tickerItems = useMemo(() => {
@@ -225,7 +230,9 @@ export function BigScreenTvStage({
                     variant="outline"
                     className="hidden md:inline-flex text-[10px] font-bold border-white/20 bg-white/[0.05] text-slate-200 uppercase tracking-wider"
                   >
-                    {tournamentId === 'kapl-3-womens' ? "Women's League" : "Men's League"} • {CATEGORY_ROUND_LABELS[selectedCategory]}
+                    {tournamentId === 'kapl-3-womens' ? "Women's League" : "Men's League"}
+                    {selectedAgeGroup !== 'all' ? ` • ${formatAgeGroup(selectedAgeGroup)}` : ''}
+                    {` • ${CATEGORY_ROUND_LABELS[selectedCategory]}`}
                   </Badge>
                 </div>
               </div>

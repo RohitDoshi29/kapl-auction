@@ -197,6 +197,7 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
   });
   const [isLoading, setIsLoading] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState<PlayerRole | 'all'>('all');
+  const [selectedAgeGroup, setSelectedAgeGroup] = useState<AgeGroup | 'all'>('all');
   const [timeLeft, setTimeLeft] = useState<number>(0);
   const [salesHistory, setSalesHistory] = useState<AuctionSaleLog[]>(() => {
     try {
@@ -215,8 +216,11 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
     return [];
   });
   const lastAddedPlayerIdRef = useRef<string | null>(null);
+  const lastCelebratedSaleKeyRef = useRef<string | null>(null);
   const playerPoolRef = useRef<PlayerRecord[]>(playerPool);
   playerPoolRef.current = playerPool;
+  const teamsRef = useRef<Team[]>(teams);
+  teamsRef.current = teams;
   const timerRef = useRef<NodeJS.Timeout | null>(null);
   const fetchDataDebounceRef = useRef<NodeJS.Timeout | null>(null);
 
@@ -236,8 +240,22 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
     if (initialTournamentId !== tournamentId) {
       console.log('🔄 Tournament changed from', tournamentId, 'to', initialTournamentId);
       setTournamentId(initialTournamentId);
+      setSelectedAgeGroup('all');
+      lastCelebratedSaleKeyRef.current = null;
     }
   }, [initialTournamentId, tournamentId]);
+
+  const matchesActiveRound = useCallback(
+    (p: PlayerRecord) => {
+      if (selectedCategory !== 'all' && p.role !== selectedCategory) return false;
+      if (selectedAgeGroup !== 'all') {
+        const resolvedAg = inferAgeGroup(p.tournamentId || tournamentId, p.gender, p.ageGroup);
+        if (resolvedAg !== selectedAgeGroup) return false;
+      }
+      return true;
+    },
+    [selectedCategory, selectedAgeGroup, tournamentId],
+  );
 
   // Fetch initial data
   const fetchData = useCallback(async () => {
@@ -553,57 +571,67 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
           .sort((a: any, b: any) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime())
           .slice(0, 1000);
 
-        if (bidsData.length > 0) {
-          const loadedHistory: AuctionSaleLog[] = bidsData.map((b: any) => {
-            const player = mappedPlayers.find((p) => p.id === b.player_id);
-            const team = (teamsData || []).find((t: any) => t.id === b.team_id);
-            return {
-              id: b.id,
-              playerId: b.player_id,
-              playerName: player?.name || 'Player',
-              playerRole: (player?.role as any) || 'all_rounder',
-              teamId: b.team_id,
-              teamName: team?.name || 'Team',
-              teamLogo: team?.logo || null,
-              teamColor: team?.primary_color || '0 0% 50%',
-              amount: Number(b.bid_amount),
-              status: 'sold',
-              timestamp: b.created_at ? new Date(b.created_at).getTime() : Date.now(),
-            };
+        const soldPlayerMap = new Map(
+          mappedPlayers.filter((p) => p.auctionStatus === 'sold' && p.teamId).map((p) => [p.id, p])
+        );
+        const seenSoldIds = new Set<string>();
+        const loadedHistory: AuctionSaleLog[] = [];
+
+        for (const b of bidsData) {
+          const soldPlayer = soldPlayerMap.get(b.player_id);
+          if (!soldPlayer || seenSoldIds.has(soldPlayer.id)) continue;
+          seenSoldIds.add(soldPlayer.id);
+          const resolvedTeamId = soldPlayer.teamId || b.team_id;
+          const team = (teamsData || []).find((t: any) => t.id === resolvedTeamId);
+          loadedHistory.push({
+            id: b.id,
+            playerId: soldPlayer.id,
+            playerName: soldPlayer.name,
+            playerRole: soldPlayer.role,
+            teamId: resolvedTeamId,
+            teamName: team?.name || 'Team',
+            teamLogo: team?.logo || null,
+            teamColor: team?.primary_color || '0 0% 50%',
+            amount: soldPlayer.soldPrice || Number(b.bid_amount) || 100,
+            status: 'sold',
+            timestamp: b.created_at ? new Date(b.created_at).getTime() : Date.now(),
           });
+        }
+
+        for (const p of soldPlayerMap.values()) {
+          if (seenSoldIds.has(p.id)) continue;
+          const team = (teamsData || []).find((t: any) => t.id === p.teamId);
+          loadedHistory.push({
+            id: `sale_${p.id}`,
+            playerId: p.id,
+            playerName: p.name,
+            playerRole: p.role,
+            teamId: p.teamId!,
+            teamName: team?.name || 'Team',
+            teamLogo: team?.logo || null,
+            teamColor: team?.primary_color || '0 0% 50%',
+            amount: p.soldPrice || p.basePrice || 100,
+            status: 'sold',
+            timestamp: p.updatedAt ? new Date(p.updatedAt).getTime() : Date.now(),
+          });
+        }
+
+        if (loadedHistory.length > 0) {
           setSalesHistory(loadedHistory);
           try {
             localStorage.setItem(`kapl_auction_sales_${tournamentId}`, JSON.stringify(loadedHistory));
           } catch {}
         } else {
-          // Reconstruct from sold players in DB
-          const soldFromDb = mappedPlayers.filter((p) => p.auctionStatus === 'sold' && p.teamId);
-          if (soldFromDb.length > 0) {
-            const reconstructed: AuctionSaleLog[] = soldFromDb.map((p) => {
-              const team = (teamsData || []).find((t: any) => t.id === p.teamId);
-              return {
-                id: `sale_${p.id}`,
-                playerId: p.id,
-                playerName: p.name,
-                playerRole: p.role,
-                teamId: p.teamId!,
-                teamName: team?.name || 'Team',
-                teamLogo: team?.logo || null,
-                teamColor: team?.primary_color || '0 0% 50%',
-                amount: p.soldPrice || p.basePrice || 100,
-                status: 'sold',
-                timestamp: Date.now(),
-              };
-            });
-            setSalesHistory(reconstructed);
-          } else {
-            let loadedSales: AuctionSaleLog[] = [];
-            try {
-              const rawSales = localStorage.getItem(`kapl_auction_sales_${tournamentId}`);
-              if (rawSales) loadedSales = JSON.parse(rawSales);
-            } catch {}
-            setSalesHistory(filterValidSales(loadedSales, mappedPlayers));
-          }
+          let loadedSales: AuctionSaleLog[] = [];
+          try {
+            const rawSales = localStorage.getItem(`kapl_auction_sales_${tournamentId}`);
+            if (rawSales) loadedSales = JSON.parse(rawSales);
+          } catch {}
+          const activeStatusSales = filterValidSales(loadedSales, mappedPlayers).filter((log) => {
+            const mp = mappedPlayers.find((p) => p.id === log.playerId);
+            return mp && (mp.auctionStatus === 'sold' || mp.auctionStatus === 'unsold');
+          });
+          setSalesHistory(activeStatusSales);
         }
       } catch (histErr) {
         console.warn('Error loading auction history from DB, falling back to local cache:', histErr);
@@ -740,6 +768,7 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
         });
 
         setCurrentPlayer(prev => prev && prev.id === log.playerId ? { ...prev, auctionStatus: 'sold', teamId: log.teamId, soldPrice: log.amount } : prev);
+        lastCelebratedSaleKeyRef.current = `${log.playerId}:${log.amount}`;
         playAuctionGavel();
         triggerQuickBurst();
         toast.success(`🎉 SOLD! ${log.playerName} bought by ${log.teamName} for ₹${log.amount.toLocaleString('en-IN')}!`, { duration: 6000 });
@@ -795,6 +824,7 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
           } catch {}
           return updated;
         });
+        lastCelebratedSaleKeyRef.current = null;
 
         toast.info(`Player status reverted to Pending.`);
       } else if (event === 'auction_reset') {
@@ -812,6 +842,7 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
         setPlayerPool(resetPlayers);
         setCurrentPlayer(resetCurrent);
         setSelectedCategory('all');
+        setSelectedAgeGroup('all');
         setSalesHistory([]);
 
         try {
@@ -845,6 +876,7 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
         setPlayerPool([]);
         setCurrentPlayer(null);
         setSelectedCategory('all');
+        setSelectedAgeGroup('all');
         setSalesHistory([]);
 
         try {
@@ -993,12 +1025,42 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
         if (nextState.currentPlayerId) {
           const matching = playerPoolRef.current.find((p) => p.id === nextState.currentPlayerId);
           if (matching) {
-            setCurrentPlayer(matching);
+            const hydratedPlayer =
+              nextState.status === 'sold'
+                ? {
+                    ...matching,
+                    auctionStatus: 'sold' as const,
+                    teamId: nextState.highestBidderTeamId || matching.teamId || null,
+                    soldPrice: nextState.currentBid || matching.soldPrice || matching.basePrice,
+                  }
+                : nextState.status === 'unsold'
+                  ? { ...matching, auctionStatus: 'unsold' as const, teamId: null, soldPrice: null }
+                  : matching;
+            setCurrentPlayer(hydratedPlayer);
             try {
-              localStorage.setItem(`kapl_auction_active_player_${tournamentId}`, matching.id);
+              localStorage.setItem(`kapl_auction_active_player_${tournamentId}`, hydratedPlayer.id);
             } catch {}
           } else {
             debouncedFetchData();
+          }
+
+          if (nextState.status === 'sold') {
+            const saleKey = `${nextState.currentPlayerId}:${nextState.currentBid}`;
+            if (lastCelebratedSaleKeyRef.current !== saleKey) {
+              lastCelebratedSaleKeyRef.current = saleKey;
+              const soldTeam = teamsRef.current.find((t) => t.id === nextState.highestBidderTeamId);
+              playAuctionGavel();
+              triggerQuickBurst();
+              if (matching) {
+                toast.success(
+                  `🎉 SOLD! ${matching.name}${soldTeam ? ` bought by ${soldTeam.name}` : ''} for ₹${nextState.currentBid.toLocaleString('en-IN')}!`,
+                  { duration: 6000 },
+                );
+              }
+              debouncedFetchData();
+            }
+          } else {
+            lastCelebratedSaleKeyRef.current = null;
           }
         }
       },
@@ -1254,12 +1316,10 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
     }
   };
 
-  // Navigate to Next Player in Category (Admin only)
+  // Navigate to Next Player in Category & Age Group (Admin only)
   const nextPlayer = (direction: 'next' | 'prev' = 'next') => {
     if (!isAdmin) return;
-    const categoryPlayers = selectedCategory === 'all'
-      ? playerPool
-      : playerPool.filter((p) => p.role === selectedCategory);
+    const categoryPlayers = playerPool.filter((p) => matchesActiveRound(p));
     if (categoryPlayers.length === 0) return;
 
     const currentIndex = categoryPlayers.findIndex((p) => p.id === currentPlayer?.id);
@@ -1585,12 +1645,13 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
       newRemainingPurse,
     });
 
+    lastCelebratedSaleKeyRef.current = `${targetPlayer.id}:${soldPrice}`;
     toast.success(`🎉 SOLD! ${targetPlayer.name} assigned to ${targetTeam.name} for ₹${soldPrice.toLocaleString('en-IN')}!`);
     playAuctionGavel();
     triggerQuickBurst();
 
     // Auto-advance to next pending player with 3.5s celebration window (Admin only)
-    const remainingPending = updatedPool.filter((p) => (selectedCategory === 'all' || p.role === selectedCategory) && p.auctionStatus === 'pending' && p.id !== targetPlayer.id);
+    const remainingPending = updatedPool.filter((p) => matchesActiveRound(p) && p.auctionStatus === 'pending' && p.id !== targetPlayer.id);
     if (isAdmin && remainingPending.length > 0 && isAutoAdvanceEnabled) {
       cancelAutoAdvance();
       let secondsLeft = 3;
@@ -1654,7 +1715,7 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
     toast.warning(`❌ ${targetPlayer.name} marked UNSOLD.`);
 
     // Auto-advance to next pending player with 3.5s window (Admin only)
-    const remainingPending = updatedPool.filter((p) => (selectedCategory === 'all' || p.role === selectedCategory) && p.auctionStatus === 'pending' && p.id !== targetPlayer.id);
+    const remainingPending = updatedPool.filter((p) => matchesActiveRound(p) && p.auctionStatus === 'pending' && p.id !== targetPlayer.id);
     if (isAdmin && remainingPending.length > 0 && isAutoAdvanceEnabled) {
       cancelAutoAdvance();
       let secondsLeft = 3;
@@ -2205,6 +2266,8 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
     isAdmin,
     selectedCategory,
     setSelectedCategory,
+    selectedAgeGroup,
+    setSelectedAgeGroup,
     spotlightPlayer,
     nextPlayer,
     placeBid,
