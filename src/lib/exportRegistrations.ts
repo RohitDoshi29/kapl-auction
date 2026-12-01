@@ -1,4 +1,3 @@
-import * as XLSX from 'xlsx';
 import { PlayerRecord } from './cricketTypes';
 import { formatAgeGroup, formatPlayerExperience, getPlayerStatusLabel, getTournamentPlayerId, inferAgeGroup } from './utils';
 import { firestore } from '@/integrations/firebase/client';
@@ -427,7 +426,10 @@ export async function getAllStoredRegistrations(): Promise<RegistrationExportRow
  * Generate and trigger download of Excel spreadsheet (.xlsx)
  */
 export async function exportRegistrationsToExcel(providedRows?: RegistrationExportRow[]): Promise<{ count: number; filename: string }> {
-  const rows = providedRows && providedRows.length > 0 ? providedRows : await getAllStoredRegistrations();
+  const [XLSX, rows] = await Promise.all([
+    import('xlsx'),
+    providedRows && providedRows.length > 0 ? Promise.resolve(providedRows) : getAllStoredRegistrations(),
+  ]);
 
   const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
   const filename = `KAPL_3.0_Auction_Players_${timestamp}.xlsx`;

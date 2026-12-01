@@ -44,6 +44,7 @@ interface SinglePlayerAuctionStageProps {
   teams: Team[];
   isAdmin?: boolean;
   tournamentId?: string;
+  selectedCategory?: PlayerRole | 'all';
   selectedPlayerId?: string;
   onAddPlayer?: (data: any) => Promise<any>;
   onResetAuction?: () => void;
@@ -66,6 +67,7 @@ export function SinglePlayerAuctionStage({
   teams = [],
   isAdmin = false,
   tournamentId = 'kapl-3-mens',
+  selectedCategory = 'all',
   onAddPlayer,
   onResetAuction,
   onNext = () => {},
@@ -1276,6 +1278,10 @@ export function SinglePlayerAuctionStage({
         playerPool={playerPool}
         teams={teams}
         tournamentId={tournamentId}
+        selectedCategory={selectedCategory}
+        isAdmin={isAdmin}
+        onPrev={onPrev}
+        onNext={onNext}
         salesHistory={salesHistory}
         getRoleBadge={getRoleBadge}
       />

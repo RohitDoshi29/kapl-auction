@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode, type RefObject } from 'react';
+import { useEffect, useMemo, useState, type ReactNode, type RefObject } from 'react';
 import { PlayerRecord, PlayerRole, Team } from '@/lib/cricketTypes';
 import {
   formatAgeGroup,
@@ -14,6 +14,8 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { TeamBadge } from '@/components/cricket/TeamBadge';
 import {
+  ChevronLeft,
+  ChevronRight,
   Clock,
   Maximize2,
   Minimize2,
@@ -36,9 +38,21 @@ interface BigScreenTvStageProps {
   playerPool: PlayerRecord[];
   teams: Team[];
   tournamentId: string;
+  selectedCategory?: PlayerRole | 'all';
+  isAdmin?: boolean;
+  onPrev?: () => void;
+  onNext?: () => void;
   salesHistory: AuctionSaleLog[];
   getRoleBadge: (role: PlayerRole) => ReactNode;
 }
+
+const CATEGORY_ROUND_LABELS: Record<PlayerRole | 'all', string> = {
+  all: 'Full Pool',
+  batter: 'Batters Round',
+  bowler: 'Bowlers Round',
+  all_rounder: 'All-Rounders Round',
+  wicket_keeper: 'Wicket-Keepers Round',
+};
 
 /**
  * Broadcast-grade 16:9 Live Stadium Stage view rendered inside a top-layer modal dialog.
@@ -55,10 +69,41 @@ export function BigScreenTvStage({
   playerPool,
   teams,
   tournamentId,
+  selectedCategory = 'all',
+  isAdmin = false,
+  onPrev,
+  onNext,
   salesHistory,
   getRoleBadge,
 }: BigScreenTvStageProps) {
   const [isTickerPaused, setIsTickerPaused] = useState(false);
+
+  // Admin keyboard arrow navigation while TV Mode is open
+  useEffect(() => {
+    if (!isOpen || !isAdmin) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (event.key === 'ArrowLeft') {
+        event.preventDefault();
+        onPrev?.();
+      } else if (event.key === 'ArrowRight') {
+        event.preventDefault();
+        onNext?.();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, isAdmin, onPrev, onNext]);
 
   const isSold = player.auctionStatus === 'sold';
   const isUnsold = player.auctionStatus === 'unsold';
@@ -78,13 +123,16 @@ export function BigScreenTvStage({
     return { soldCount: sold, pendingCount: pending, totalPlayers: total };
   }, [playerPool]);
 
-  // Keep currently spotlighted player first and highlighted, followed by actual upcoming pending queue
+  // Sync queue with active round category while keeping the spotlighted player highlighted at #1
   const auctionQueue = useMemo(() => {
     const pendingOthers = playerPool.filter(
-      (item) => item.auctionStatus === 'pending' && item.id !== player.id,
+      (item) =>
+        item.auctionStatus === 'pending' &&
+        item.id !== player.id &&
+        (selectedCategory === 'all' || item.role === selectedCategory),
     );
     return [player, ...pendingOthers];
-  }, [playerPool, player]);
+  }, [playerPool, player, selectedCategory]);
 
   // Real application events only — never fabricate bid activity
   const tickerItems = useMemo(() => {
@@ -173,6 +221,12 @@ export function BigScreenTvStage({
                   >
                     KAPL 3.0 LIVE STADIUM STAGE
                   </h1>
+                  <Badge
+                    variant="outline"
+                    className="hidden md:inline-flex text-[10px] font-bold border-white/20 bg-white/[0.05] text-slate-200 uppercase tracking-wider"
+                  >
+                    {tournamentId === 'kapl-3-womens' ? "Women's League" : "Men's League"} • {CATEGORY_ROUND_LABELS[selectedCategory]}
+                  </Badge>
                 </div>
               </div>
             </div>
@@ -186,6 +240,31 @@ export function BigScreenTvStage({
                 <Radio className="w-3.5 h-3.5 text-red-400 hidden sm:inline" />
                 <span>LIVE AUCTION</span>
               </div>
+
+              {isAdmin && (onPrev || onNext) && (
+                <div className="hidden sm:flex items-center gap-1 border-r border-white/15 pr-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="icon"
+                    onClick={() => onPrev?.()}
+                    aria-label="Previous candidate"
+                    className="h-8 w-8 border-white/20 bg-white/[0.04] text-foreground hover:bg-white/10"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="icon"
+                    onClick={() => onNext?.()}
+                    aria-label="Next candidate"
+                    className="h-8 w-8 border-white/20 bg-white/[0.04] text-foreground hover:bg-white/10"
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </Button>
+                </div>
+              )}
 
               <Button
                 type="button"
@@ -221,13 +300,20 @@ export function BigScreenTvStage({
                 key={player.id}
                 className="kapl-tv-spotlight-enter kapl-tv-spotlight-glow w-full h-full flex flex-col items-center justify-between text-center rounded-3xl border-2 border-amber-500/45 bg-gradient-to-b from-slate-900/95 via-slate-900/80 to-amber-950/20 backdrop-blur-xl p-4 sm:p-6 lg:p-7 min-w-0"
               >
-                {/* Status Pill */}
+                {/* Status Pill / Sold Franchise Crest Celebration */}
                 <div className="w-full flex justify-center shrink-0">
                   {isSold && assignedTeam ? (
-                    <div className="inline-flex items-center gap-2 bg-gradient-to-r from-emerald-600 via-emerald-500 to-teal-500 text-white px-5 py-2 rounded-full font-black text-sm sm:text-lg lg:text-xl shadow-lg shadow-emerald-500/25">
-                      <Sparkles className="w-4 h-4 sm:w-5 sm:h-5 text-yellow-200 shrink-0" />
-                      <span className="truncate">SOLD TO {assignedTeam.name.toUpperCase()}</span>
-                      <Sparkles className="w-4 h-4 sm:w-5 sm:h-5 text-yellow-200 shrink-0" />
+                    <div className="w-full max-w-xl rounded-2xl border-2 border-emerald-400/70 bg-gradient-to-r from-emerald-950/90 via-emerald-700/80 to-emerald-950/90 px-4 py-2.5 sm:py-3 shadow-xl shadow-emerald-500/25 flex items-center justify-center gap-3 min-w-0">
+                      <TeamBadge team={assignedTeam} size="md" showName={false} className="shrink-0" />
+                      <div className="text-left min-w-0">
+                        <span className="text-[10px] sm:text-xs font-black tracking-widest text-emerald-200 uppercase block">
+                          HAMMER DOWN • WINNING FRANCHISE
+                        </span>
+                        <span className="text-sm sm:text-lg lg:text-xl font-black text-white truncate block">
+                          SOLD TO {assignedTeam.name.toUpperCase()} FOR {formatMoney(player.soldPrice || player.basePrice)}
+                        </span>
+                      </div>
+                      <Sparkles className="w-5 h-5 sm:w-6 sm:h-6 text-yellow-300 shrink-0 hidden sm:block" />
                     </div>
                   ) : isUnsold ? (
                     <div className="inline-flex items-center gap-2 bg-destructive text-destructive-foreground px-5 py-2 rounded-full font-black text-sm sm:text-lg shadow-lg">

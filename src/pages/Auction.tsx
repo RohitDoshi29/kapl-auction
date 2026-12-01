@@ -298,6 +298,7 @@ export default function Auction() {
               teams={teams}
               isAdmin={isAdmin}
               tournamentId={activeTournamentId}
+              selectedCategory={selectedCategory}
               onAddPlayer={isAdmin ? addPlayerToAuction : undefined}
               onResetAuction={isAdmin ? handleResetAuctionData : undefined}
               onNext={isAdmin ? () => nextPlayer('next') : undefined}
