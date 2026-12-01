@@ -234,4 +234,53 @@
     box-shadow: 0 12px 30px -10px rgba(0, 0, 0, 0.6), 0 0 20px -5px rgba(245, 158, 11, 0.15);
     border-color: rgba(255, 255, 255, 0.18);
   }
+
+  @keyframes kapl-ticker-scroll {
+    0% {
+      transform: translate3d(0, 0, 0);
+    }
+    100% {
+      transform: translate3d(-50%, 0, 0);
+    }
+  }
+
+  @keyframes kapl-spotlight-enter {
+    from {
+      opacity: 0;
+      transform: translate3d(0, 8px, 0) scale(0.98);
+    }
+    to {
+      opacity: 1;
+      transform: translate3d(0, 0, 0) scale(1);
+    }
+  }
+
+  @keyframes kapl-spotlight-glow {
+    0%, 100% {
+      box-shadow: 0 0 28px -6px rgba(234, 179, 8, 0.25), 0 20px 50px -15px rgba(0, 0, 0, 0.75);
+    }
+    50% {
+      box-shadow: 0 0 42px -4px rgba(234, 179, 8, 0.42), 0 20px 50px -15px rgba(0, 0, 0, 0.75);
+    }
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .kapl-tv-spotlight-enter {
+      animation: kapl-spotlight-enter 0.35s cubic-bezier(0.16, 1, 0.3, 1) both;
+    }
+
+    .kapl-tv-spotlight-glow {
+      animation: kapl-spotlight-glow 5s ease-in-out infinite;
+    }
+
+    .kapl-tv-ticker-track {
+      animation: kapl-ticker-scroll 34s linear infinite;
+      will-change: transform;
+    }
+
+    .kapl-tv-ticker-track[data-paused="true"],
+    .kapl-tv-ticker:hover .kapl-tv-ticker-track {
+      animation-play-state: paused;
+    }
+  }
 }
