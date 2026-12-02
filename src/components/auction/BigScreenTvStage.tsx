@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode, type RefObject } from 'react';
-import { AgeGroup, PlayerRecord, PlayerRole, Team } from '@/lib/cricketTypes';
+import { AgeGroup, AuctionState, PlayerRecord, PlayerRole, Team } from '@/lib/cricketTypes';
 import {
   formatAgeGroup,
   formatMoney,
@@ -40,6 +40,8 @@ interface BigScreenTvStageProps {
   tournamentId: string;
   selectedCategory?: PlayerRole | 'all';
   selectedAgeGroup?: AgeGroup | 'all';
+  currentBid?: number;
+  auctionStatus?: AuctionState['status'];
   isAdmin?: boolean;
   onPrev?: () => void;
   onNext?: () => void;
@@ -58,7 +60,7 @@ const CATEGORY_ROUND_LABELS: Record<PlayerRole | 'all', string> = {
 /**
  * Broadcast-grade 16:9 Live Stadium Stage view rendered inside a top-layer modal dialog.
  * Preserves the Stadium Obsidian & Electric Amber/Emerald palette while highlighting the active
- * candidate dead-center without current-bid or leading-bidder overlays.
+ * candidate dead-center alongside Base Price and synced Live Current Bid updates.
  */
 export function BigScreenTvStage({
   isOpen,
@@ -72,6 +74,8 @@ export function BigScreenTvStage({
   tournamentId,
   selectedCategory = 'all',
   selectedAgeGroup = 'all',
+  currentBid,
+  auctionStatus,
   isAdmin = false,
   onPrev,
   onNext,
@@ -109,6 +113,16 @@ export function BigScreenTvStage({
 
   const isSold = player.auctionStatus === 'sold';
   const isUnsold = player.auctionStatus === 'unsold';
+  const liveBidAmount =
+    typeof currentBid === 'number' && currentBid > 0
+      ? Math.max(player.basePrice, currentBid)
+      : player.basePrice;
+  const isLiveBidding =
+    !isSold &&
+    !isUnsold &&
+    typeof currentBid === 'number' &&
+    currentBid > 0 &&
+    (auctionStatus === 'bidding' || auctionStatus === 'fair_warning' || currentBid > player.basePrice);
   const assignedTeam = useMemo(
     () => (teams || []).find((t) => t.id === player.teamId) || null,
     [teams, player.teamId],
@@ -402,16 +416,70 @@ export function BigScreenTvStage({
                   </div>
                 </div>
 
-                {/* SINGLE LARGE PREMIUM BASE PRICE PANEL (No Current/Highest/Next Bid anywhere) */}
-                <div className="w-full max-w-xl shrink-0">
-                  <div className="rounded-2xl border-2 border-amber-400/60 bg-gradient-to-r from-slate-950 via-amber-950/35 to-slate-950 px-5 py-4 sm:py-5 shadow-[0_0_32px_-8px_rgba(234,179,8,0.45)] flex flex-col items-center justify-center gap-1">
-                    <span className="text-[clamp(1.65rem,1.1rem+1.9vw,3.15rem)] leading-none font-black font-mono text-amber-400 tracking-tight">
-                      BASE PRICE – {formatMoney(player.basePrice)}
-                    </span>
-                    <span className="text-[11px] sm:text-xs font-semibold tracking-widest text-amber-200/75 uppercase">
-                      Official Starting Auction Reserve
-                    </span>
-                  </div>
+                {/* BASE PRICE & LIVE CURRENT BID PANEL */}
+                <div className="w-full max-w-2xl shrink-0">
+                  {isSold ? (
+                    <div className="rounded-2xl border-2 border-emerald-400/60 bg-gradient-to-r from-slate-950 via-emerald-950/35 to-slate-950 px-5 py-3.5 sm:py-4 shadow-[0_0_32px_-8px_rgba(16,185,129,0.4)] grid grid-cols-[1fr_auto_1fr] items-center gap-4">
+                      <div className="text-center min-w-0">
+                        <span className="text-[10px] sm:text-xs font-bold tracking-widest text-slate-300/80 uppercase block">
+                          Base Price
+                        </span>
+                        <span className="text-lg sm:text-2xl font-black font-mono text-amber-300/90 tabular-nums">
+                          {formatMoney(player.basePrice)}
+                        </span>
+                      </div>
+                      <div className="h-10 w-px bg-emerald-400/30" aria-hidden="true" />
+                      <div className="text-center min-w-0">
+                        <span className="text-[10px] sm:text-xs font-black tracking-widest text-emerald-300 uppercase block">
+                          Final Sold Price
+                        </span>
+                        <span className="text-[clamp(1.5rem,1.05rem+1.6vw,2.75rem)] leading-none font-black font-mono text-emerald-400 tabular-nums">
+                          {formatMoney(player.soldPrice || liveBidAmount)}
+                        </span>
+                      </div>
+                    </div>
+                  ) : isLiveBidding ? (
+                    <div
+                      aria-live="polite"
+                      aria-atomic="true"
+                      className="rounded-2xl border-2 border-amber-400/75 bg-gradient-to-r from-slate-950 via-amber-950/45 to-slate-950 px-5 py-3.5 sm:py-4 shadow-[0_0_36px_-6px_rgba(234,179,8,0.55)] grid grid-cols-[auto_auto_1fr] items-center gap-4 sm:gap-6"
+                    >
+                      <div className="text-center px-2 sm:px-3 shrink-0">
+                        <span className="text-[10px] sm:text-xs font-bold tracking-widest text-amber-200/70 uppercase block">
+                          Base Price
+                        </span>
+                        <span className="text-lg sm:text-2xl font-black font-mono text-slate-200 tabular-nums">
+                          {formatMoney(player.basePrice)}
+                        </span>
+                      </div>
+                      <div className="h-12 w-px bg-amber-400/30" aria-hidden="true" />
+                      <div className="text-center min-w-0">
+                        <span className="inline-flex items-center justify-center gap-1.5 text-[10px] sm:text-xs font-black tracking-widest text-amber-300 uppercase">
+                          <span className="relative flex h-2 w-2" aria-hidden="true">
+                            <span className="motion-safe:animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75" />
+                            <span className="relative inline-flex rounded-full h-2 w-2 bg-red-500" />
+                          </span>
+                          LIVE CURRENT BID
+                        </span>
+                        <span className="block mt-0.5 text-[clamp(1.85rem,1.2rem+2vw,3.35rem)] leading-none font-black font-mono text-amber-400 tracking-tight tabular-nums">
+                          {formatMoney(liveBidAmount)}
+                        </span>
+                      </div>
+                    </div>
+                  ) : (
+                    <div
+                      aria-live="polite"
+                      aria-atomic="true"
+                      className="rounded-2xl border-2 border-amber-400/60 bg-gradient-to-r from-slate-950 via-amber-950/35 to-slate-950 px-5 py-4 sm:py-5 shadow-[0_0_32px_-8px_rgba(234,179,8,0.45)] flex flex-col items-center justify-center gap-1"
+                    >
+                      <span className="text-[clamp(1.65rem,1.1rem+1.9vw,3.15rem)] leading-none font-black font-mono text-amber-400 tracking-tight tabular-nums">
+                        BASE PRICE – {formatMoney(player.basePrice)}
+                      </span>
+                      <span className="text-[11px] sm:text-xs font-semibold tracking-widest text-amber-200/75 uppercase">
+                        Official Starting Auction Reserve
+                      </span>
+                    </div>
+                  )}
                 </div>
               </div>
             </section>

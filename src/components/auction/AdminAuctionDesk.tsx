@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo, lazy, Suspense } from 'react';
 import { AgeGroup, PlayerRecord, Team, PlayerRole } from '@/lib/cricketTypes';
 import { formatAgeGroup, formatPlayerExperience, formatPlayerRole, formatMoney, getPlayerStatusLabel, inferAgeGroup } from '@/lib/utils';
 import { AUCTION_CATEGORIES, AuctionSaleLog } from '@/hooks/useAuction';
+import { useLiveBidSync } from '@/hooks/useLiveBidSync';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -49,6 +50,8 @@ interface AdminAuctionDeskProps {
   playerPool: PlayerRecord[];
   teams: Team[];
   currentPlayer: PlayerRecord | null;
+  currentBid?: number;
+  activeStatePlayerId?: string | null;
   tournamentId?: string;
   onAddPlayer?: (data: {
     name: string;
@@ -64,6 +67,7 @@ interface AdminAuctionDeskProps {
     tournamentId?: string;
   }) => Promise<{ success: boolean; player?: PlayerRecord; error?: string }>;
   onSpotlightPlayer: (player: PlayerRecord) => void;
+  onSyncLiveBid?: (amount: number, expectedPlayerId?: string) => Promise<void> | void;
   onDecideSold: (playerId: string, teamId: string, amount: number) => Promise<void> | void;
   onDecideUnsold: (playerId: string) => Promise<void> | void;
   onRevertStatus: (playerId: string) => Promise<void> | void;
@@ -84,9 +88,12 @@ export function AdminAuctionDesk({
   playerPool = [],
   teams = [],
   currentPlayer,
+  currentBid,
+  activeStatePlayerId,
   tournamentId = 'kapl-3-mens',
   onAddPlayer,
   onSpotlightPlayer,
+  onSyncLiveBid,
   onDecideSold,
   onDecideUnsold,
   onRevertStatus,
@@ -104,8 +111,21 @@ export function AdminAuctionDesk({
 }: AdminAuctionDeskProps) {
   // Bidding & Hammer Controls
   const [selectedTeamId, setSelectedTeamId] = useState<string>(teams[0]?.id || '');
-  const [soldPrice, setSoldPrice] = useState<number>(currentPlayer?.basePrice || 100);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const {
+    bidAmount: soldPrice,
+    incrementBid,
+    resetToBasePrice,
+    handleInputChange,
+    commitInput,
+    cancelPendingSync,
+  } = useLiveBidSync({
+    player: currentPlayer,
+    syncedCurrentBid: currentBid,
+    activeStatePlayerId,
+    onSyncLiveBid,
+  });
 
   // Queue Filters
   const [selectedRole, setSelectedRole] = useState<string>('all');
@@ -118,19 +138,18 @@ export function AdminAuctionDesk({
   };
   const [searchQuery, setSearchQuery] = useState<string>('');
 
-  // Keep price & team selection synced with active player and current tournament division
+  // Keep team selection synced with active player (without resetting bid price when team changes)
   useEffect(() => {
-    if (currentPlayer) {
-      setSoldPrice(currentPlayer.soldPrice || currentPlayer.basePrice || 100);
-      if (currentPlayer.teamId && teams.some((t) => t.id === currentPlayer.teamId)) {
-        setSelectedTeamId(currentPlayer.teamId);
-      } else if (teams.length > 0 && (!selectedTeamId || !teams.some((t) => t.id === selectedTeamId))) {
-        setSelectedTeamId(teams[0].id);
-      }
-    } else if (teams.length > 0 && (!selectedTeamId || !teams.some((t) => t.id === selectedTeamId))) {
+    if (currentPlayer?.teamId && teams.some((t) => t.id === currentPlayer.teamId)) {
+      setSelectedTeamId(currentPlayer.teamId);
+    }
+  }, [currentPlayer?.id, currentPlayer?.teamId, teams]);
+
+  useEffect(() => {
+    if (teams.length > 0 && (!selectedTeamId || !teams.some((t) => t.id === selectedTeamId))) {
       setSelectedTeamId(teams[0].id);
     }
-  }, [currentPlayer, teams, selectedTeamId]);
+  }, [teams, selectedTeamId]);
 
   const selectedTeam = (teams || []).find((t) => t.id === selectedTeamId) || teams?.[0];
   const selectedTeamPurse = selectedTeam
@@ -214,6 +233,7 @@ export function AdminAuctionDesk({
       return;
     }
 
+    cancelPendingSync();
     setIsSubmitting(true);
     try {
       await onDecideSold(currentPlayer.id, selectedTeamId, soldPrice);
@@ -225,17 +245,13 @@ export function AdminAuctionDesk({
   // Handle Mark Unsold
   const handleMarkUnsold = async () => {
     if (!currentPlayer) return;
+    cancelPendingSync();
     setIsSubmitting(true);
     try {
       await onDecideUnsold(currentPlayer.id);
     } finally {
       setIsSubmitting(false);
     }
-  };
-
-  // Quick increment buttons
-  const addPrice = (inc: number) => {
-    setSoldPrice((prev) => Math.max(currentPlayer?.basePrice || 100, prev + inc));
   };
 
   return (
@@ -454,8 +470,11 @@ export function AdminAuctionDesk({
                 {/* 2. Final Sold Price Controls */}
                 <div>
                   <div className="flex items-center justify-between mb-1.5">
-                    <Label className="text-xs font-bold text-muted-foreground uppercase tracking-wider">
-                      2. Final Sold Price:
+                    <Label className="text-xs font-bold text-muted-foreground uppercase tracking-wider flex items-center gap-2">
+                      <span>2. Live Bid / Final Sold Price:</span>
+                      <span className="text-[10px] font-semibold normal-case text-amber-400/90">
+                        Syncs live to Big Screen TV
+                      </span>
                     </Label>
                     <span className="text-xs text-muted-foreground">
                       Base Price: <strong className="text-foreground">{formatMoney(currentPlayer.basePrice)}</strong>
@@ -469,15 +488,22 @@ export function AdminAuctionDesk({
                         type="number"
                         min={currentPlayer.basePrice}
                         step={50}
-                        value={soldPrice}
-                        onChange={(e) => setSoldPrice(Number(e.target.value) || currentPlayer.basePrice)}
+                        value={soldPrice || ''}
+                        onChange={(e) => handleInputChange(e.target.value)}
+                        onBlur={commitInput}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            commitInput();
+                          }
+                        }}
                         className="pl-8 text-base font-black bg-background border-white/20 h-11"
                       />
                     </div>
                     <Button
                       variant="outline"
                       size="sm"
-                      onClick={() => setSoldPrice(currentPlayer.basePrice)}
+                      onClick={resetToBasePrice}
                       className="h-11 px-3 text-xs"
                       title="Reset to Base Price"
                     >
@@ -492,7 +518,7 @@ export function AdminAuctionDesk({
                       <button
                         key={inc}
                         type="button"
-                        onClick={() => addPrice(inc)}
+                        onClick={() => incrementBid(inc)}
                         className="text-xs font-bold px-2.5 py-1 rounded-lg border border-white/10 bg-muted/50 hover:bg-amber-500/20 hover:text-amber-300 hover:border-amber-500/30 transition-colors"
                       >
                         +{inc}

@@ -44,6 +44,7 @@ export default function Auction() {
     setSelectedAgeGroup,
     spotlightPlayer,
     nextPlayer,
+    syncLiveBid,
     placeBid,
     auctionState,
     adminDecideSold,
@@ -294,7 +295,10 @@ export default function Auction() {
               onPrev={isAdmin ? () => nextPlayer('prev') : undefined}
               onSpotlightPlayer={isAdmin ? spotlightPlayer : undefined}
               currentBid={auctionState?.currentBid}
+              activeStatePlayerId={auctionState?.currentPlayerId}
+              auctionStatus={auctionState?.status}
               highestBidderTeamId={auctionState?.highestBidderTeamId}
+              onSyncLiveBid={isAdmin ? syncLiveBid : undefined}
               onDecideSold={isAdmin ? adminDecideSold : undefined}
               onDecideUnsold={isAdmin ? adminDecideUnsold : undefined}
               onRevert={isAdmin ? revertPlayerStatus : undefined}
@@ -352,11 +356,14 @@ export default function Auction() {
                 playerPool={playerPool}
                 teams={teams}
                 currentPlayer={currentPlayer}
+                currentBid={auctionState?.currentBid}
+                activeStatePlayerId={auctionState?.currentPlayerId}
                 tournamentId={activeTournamentId}
                 selectedAgeGroup={selectedAgeGroup}
                 onSelectAgeGroup={setSelectedAgeGroup}
                 onAddPlayer={addPlayerToAuction}
                 onSpotlightPlayer={spotlightPlayer}
+                onSyncLiveBid={syncLiveBid}
                 onDecideSold={adminDecideSold}
                 onDecideUnsold={adminDecideUnsold}
                 onRevertStatus={revertPlayerStatus}

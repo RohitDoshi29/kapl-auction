@@ -702,26 +702,40 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
       const { event, log, targetPlayerId, player, newRemainingPurse } = envelope;
 
       if (event === 'auction_spotlight' && player) {
+        const nowIso = new Date().toISOString();
         setCurrentPlayer(player);
         setSelectedCategory((prev) => (prev === 'all' ? 'all' : (player.role || 'all_rounder')));
+        setAuctionState((prev) => ({
+          id: prev?.id || tournamentId,
+          tournamentId,
+          currentPlayerId: player.id,
+          currentBid: player.soldPrice || player.basePrice || 100,
+          highestBidderTeamId: player.teamId || null,
+          bidHistory: [],
+          status: player.auctionStatus === 'sold' ? 'sold' : player.auctionStatus === 'unsold' ? 'unsold' : 'idle',
+          timerEndsAt: null,
+          updatedAt: nowIso,
+        }));
         try {
           localStorage.setItem(`kapl_auction_active_player_${tournamentId}`, player.id);
         } catch {}
       } else if (event === 'auction_bid_placed') {
-        const { amount, teamId, teamName, playerId, bidHistoryEntry } = envelope;
+        const { amount, teamId, teamName, playerId, bidHistoryEntry, silent, status } = envelope;
         setAuctionState((prev) => ({
           id: prev?.id || tournamentId,
           tournamentId,
           currentPlayerId: playerId || prev?.currentPlayerId || null,
           currentBid: amount,
-          highestBidderTeamId: teamId,
+          highestBidderTeamId: teamId !== undefined ? teamId : (prev?.highestBidderTeamId ?? null),
           bidHistory: bidHistoryEntry ? [bidHistoryEntry, ...(prev?.bidHistory || [])] : prev?.bidHistory || [],
-          status: 'bidding',
+          status: status || 'bidding',
           timerEndsAt: prev?.timerEndsAt || null,
           updatedAt: new Date().toISOString(),
         }));
-        playBoundaryFour();
-        toast.info(`🔨 ₹${amount.toLocaleString('en-IN')} bid placed for ${teamName || 'Franchise'}!`);
+        if (!silent) {
+          playBoundaryFour();
+          toast.info(`🔨 ₹${amount.toLocaleString('en-IN')} bid placed for ${teamName || 'Franchise'}!`);
+        }
       } else if (event === 'auction_sold' && log) {
         setSalesHistory(prev => {
           const updated = [log, ...prev.filter(l => l.playerId !== log.playerId)];
@@ -768,6 +782,17 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
         });
 
         setCurrentPlayer(prev => prev && prev.id === log.playerId ? { ...prev, auctionStatus: 'sold', teamId: log.teamId, soldPrice: log.amount } : prev);
+        setAuctionState((prev) => ({
+          id: prev?.id || tournamentId,
+          tournamentId,
+          currentPlayerId: log.playerId,
+          currentBid: log.amount,
+          highestBidderTeamId: log.teamId,
+          bidHistory: prev?.bidHistory || [],
+          status: 'sold',
+          timerEndsAt: null,
+          updatedAt: new Date().toISOString(),
+        }));
         lastCelebratedSaleKeyRef.current = `${log.playerId}:${log.amount}`;
         playAuctionGavel();
         triggerQuickBurst();
@@ -781,6 +806,17 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
           return updated;
         });
         setCurrentPlayer(prev => prev && prev.id === targetPlayerId ? { ...prev, auctionStatus: 'unsold', teamId: null, soldPrice: null } : prev);
+        setAuctionState((prev) =>
+          prev && prev.currentPlayerId === targetPlayerId
+            ? {
+                ...prev,
+                highestBidderTeamId: null,
+                status: 'unsold',
+                timerEndsAt: null,
+                updatedAt: new Date().toISOString(),
+              }
+            : prev
+        );
         toast.warning(`❌ Player marked UNSOLD.`);
       } else if (event === 'auction_revert') {
         setPlayerPool(prev => {
@@ -824,6 +860,21 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
           } catch {}
           return updated;
         });
+        const revertedBasePrice =
+          playerPoolRef.current.find((p) => p.id === targetPlayerId)?.basePrice || 100;
+        setAuctionState((prev) =>
+          prev && prev.currentPlayerId === targetPlayerId
+            ? {
+                ...prev,
+                currentBid: revertedBasePrice,
+                highestBidderTeamId: null,
+                bidHistory: [],
+                status: 'idle',
+                timerEndsAt: null,
+                updatedAt: new Date().toISOString(),
+              }
+            : prev
+        );
         lastCelebratedSaleKeyRef.current = null;
 
         toast.info(`Player status reverted to Pending.`);
@@ -844,6 +895,17 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
         setSelectedCategory('all');
         setSelectedAgeGroup('all');
         setSalesHistory([]);
+        setAuctionState((prev) => ({
+          id: prev?.id || tournamentId,
+          tournamentId,
+          currentPlayerId: resetCurrent?.id || null,
+          currentBid: resetCurrent?.basePrice || 100,
+          highestBidderTeamId: null,
+          bidHistory: [],
+          status: 'idle',
+          timerEndsAt: null,
+          updatedAt: new Date().toISOString(),
+        }));
 
         try {
           localStorage.removeItem(`kapl_auction_manually_reset_${tournamentId}`);
@@ -878,6 +940,17 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
         setSelectedCategory('all');
         setSelectedAgeGroup('all');
         setSalesHistory([]);
+        setAuctionState((prev) => ({
+          id: prev?.id || tournamentId,
+          tournamentId,
+          currentPlayerId: null,
+          currentBid: 100,
+          highestBidderTeamId: null,
+          bidHistory: [],
+          status: 'idle',
+          timerEndsAt: null,
+          updatedAt: new Date().toISOString(),
+        }));
 
         try {
           if (typeof window !== 'undefined') {
@@ -893,6 +966,17 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
         if (envelope.firstPlayer) {
           setCurrentPlayer(envelope.firstPlayer);
           setSelectedCategory((prev) => (prev === 'all' ? 'all' : (envelope.firstPlayer.role || 'all_rounder')));
+          setAuctionState((prev) => ({
+            id: prev?.id || tournamentId,
+            tournamentId,
+            currentPlayerId: envelope.firstPlayer.id,
+            currentBid: envelope.firstPlayer.basePrice || 100,
+            highestBidderTeamId: null,
+            bidHistory: [],
+            status: 'idle',
+            timerEndsAt: null,
+            updatedAt: new Date().toISOString(),
+          }));
         }
         setSalesHistory((prev) => prev.filter((l) => l.status !== 'unsold'));
         toast.info('⚡ Accelerated Round Started! All unsold players are back on the podium.');
@@ -1036,7 +1120,15 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
                 : nextState.status === 'unsold'
                   ? { ...matching, auctionStatus: 'unsold' as const, teamId: null, soldPrice: null }
                   : matching;
-            setCurrentPlayer(hydratedPlayer);
+            setCurrentPlayer((prev) =>
+              prev &&
+              prev.id === hydratedPlayer.id &&
+              prev.auctionStatus === hydratedPlayer.auctionStatus &&
+              prev.teamId === hydratedPlayer.teamId &&
+              prev.soldPrice === hydratedPlayer.soldPrice
+                ? prev
+                : hydratedPlayer
+            );
             try {
               localStorage.setItem(`kapl_auction_active_player_${tournamentId}`, hydratedPlayer.id);
             } catch {}
@@ -1278,8 +1370,22 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
       return;
     }
     cancelAutoAdvance();
+    const nextStatus = player.auctionStatus === 'sold' ? 'sold' : player.auctionStatus === 'unsold' ? 'unsold' : 'idle';
+    const nextBid = player.soldPrice || player.basePrice || 100;
+    const nowIso = new Date().toISOString();
     setCurrentPlayer(player);
     setSelectedCategory((prev) => (prev === 'all' ? 'all' : player.role));
+    setAuctionState((prev) => ({
+      id: prev?.id || tournamentId,
+      tournamentId,
+      currentPlayerId: player.id,
+      currentBid: nextBid,
+      highestBidderTeamId: player.teamId || null,
+      bidHistory: [],
+      status: nextStatus,
+      timerEndsAt: null,
+      updatedAt: nowIso,
+    }));
 
     try {
       localStorage.setItem(`kapl_auction_active_player_${tournamentId}`, player.id);
@@ -1293,19 +1399,18 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
 
     try {
       const stateId = auctionState?.id || tournamentId;
-      const now = new Date().toISOString();
       await setDoc(
         doc(firestore, 'auction_state', tournamentId),
         stripUndefined({
           id: stateId,
           tournament_id: tournamentId,
           current_player_id: player.id,
-          current_bid: player.soldPrice || player.basePrice || 100,
+          current_bid: nextBid,
           highest_bidder_team_id: player.teamId || null,
           bid_history: [],
-          status: player.auctionStatus === 'sold' ? 'sold' : player.auctionStatus === 'unsold' ? 'unsold' : 'idle',
+          status: nextStatus,
           timer_ends_at: null,
-          updated_at: now,
+          updated_at: nowIso,
         }),
         { merge: true }
       );
@@ -1336,6 +1441,59 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
       spotlightPlayer(targetPlayer);
     }
   };
+
+  // Lightweight live bid price sync for fast mic auctions (syncs running amount to Hall TV without ledger spam)
+  const syncLiveBid = useCallback(
+    async (bidAmount: number, expectedPlayerId?: string) => {
+      if (!isAdmin || !currentPlayer) return;
+      if (expectedPlayerId && currentPlayer.id !== expectedPlayerId) return;
+      if (currentPlayer.auctionStatus === 'sold') return;
+
+      const minBasePrice = currentPlayer.basePrice || 100;
+      const sanitizedAmount = Math.max(minBasePrice, Math.round(Number(bidAmount) || minBasePrice));
+      const nextStatus: AuctionState['status'] = sanitizedAmount > minBasePrice ? 'bidding' : 'idle';
+      const now = new Date().toISOString();
+
+      setAuctionState((prev) => ({
+        id: prev?.id || tournamentId,
+        tournamentId,
+        currentPlayerId: currentPlayer.id,
+        currentBid: sanitizedAmount,
+        highestBidderTeamId: null,
+        bidHistory: prev?.bidHistory || [],
+        status: nextStatus,
+        timerEndsAt: prev?.timerEndsAt || null,
+        updatedAt: now,
+      }));
+
+      broadcastAuctionEvent('auction_bid_placed', {
+        amount: sanitizedAmount,
+        teamId: null,
+        playerId: currentPlayer.id,
+        status: nextStatus,
+        silent: true,
+      });
+
+      try {
+        await setDoc(
+          doc(firestore, 'auction_state', tournamentId),
+          stripUndefined({
+            id: auctionState?.id || tournamentId,
+            tournament_id: tournamentId,
+            current_player_id: currentPlayer.id,
+            current_bid: sanitizedAmount,
+            highest_bidder_team_id: null,
+            status: nextStatus,
+            updated_at: now,
+          }),
+          { merge: true }
+        );
+      } catch (dbErr) {
+        console.warn('Live bid sync background notice:', formatFirestoreError(dbErr));
+      }
+    },
+    [isAdmin, currentPlayer, auctionState?.id, tournamentId, broadcastAuctionEvent]
+  );
 
   // ADMIN ACTION: Place Live Bid (Only Admin is permitted to conduct the auction)
   const placeBid = useCallback(
@@ -1607,6 +1765,17 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
     setPlayerPool(updatedPool);
     setTeams(updatedTeams);
     setCurrentPlayer(prev => prev && prev.id === targetPlayer.id ? { ...prev, auctionStatus: 'sold', teamId: targetTeam.id, soldPrice } : prev);
+    setAuctionState((prev) => ({
+      id: prev?.id || tournamentId,
+      tournamentId,
+      currentPlayerId: targetPlayer.id,
+      currentBid: soldPrice,
+      highestBidderTeamId: targetTeam.id,
+      bidHistory: prev?.bidHistory || [],
+      status: 'sold',
+      timerEndsAt: null,
+      updatedAt: new Date().toISOString(),
+    }));
 
     // Persist to localStorage
     try {
@@ -1684,6 +1853,17 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
     const updatedPool = playerPool.map(p => p.id === targetPlayer.id ? { ...p, auctionStatus: 'unsold' as const, teamId: null, soldPrice: null } : p);
     setPlayerPool(updatedPool);
     setCurrentPlayer(prev => prev && prev.id === targetPlayer.id ? { ...prev, auctionStatus: 'unsold', teamId: null, soldPrice: null } : prev);
+    setAuctionState((prev) => ({
+      id: prev?.id || tournamentId,
+      tournamentId,
+      currentPlayerId: targetPlayer.id,
+      currentBid: targetPlayer.basePrice || 100,
+      highestBidderTeamId: null,
+      bidHistory: [],
+      status: 'unsold',
+      timerEndsAt: null,
+      updatedAt: new Date().toISOString(),
+    }));
 
     try {
       localStorage.setItem(`kapl_auction_players_${tournamentId}`, JSON.stringify(updatedPool));
@@ -1833,6 +2013,20 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
     setTeams(updatedTeams);
     setCurrentPlayer((prev) => (prev && prev.id === targetPlayer.id ? revertedPlayer : prev));
     setSalesHistory(nextSales);
+    setAuctionState((prev) =>
+      prev && (prev.currentPlayerId === targetPlayer.id || currentPlayer?.id === targetPlayer.id)
+        ? {
+            ...prev,
+            currentPlayerId: targetPlayer.id,
+            currentBid: targetPlayer.basePrice || 100,
+            highestBidderTeamId: null,
+            bidHistory: [],
+            status: 'idle',
+            timerEndsAt: null,
+            updatedAt: new Date().toISOString(),
+          }
+        : prev
+    );
     saveToPlayerVault(revertedPlayer);
 
     try {
@@ -2270,6 +2464,7 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
     setSelectedAgeGroup,
     spotlightPlayer,
     nextPlayer,
+    syncLiveBid,
     placeBid,
     adminDecideSold,
     buyPlayerForTeam: adminDecideSold,
@@ -2309,6 +2504,17 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
       setCurrentPlayer(firstSpotlight);
       setSelectedCategory('all');
       setSalesHistory([]);
+      setAuctionState((prev) => ({
+        id: prev?.id || tournamentId,
+        tournamentId,
+        currentPlayerId: firstSpotlight?.id || null,
+        currentBid: firstSpotlight?.basePrice || 100,
+        highestBidderTeamId: null,
+        bidHistory: [],
+        status: 'idle',
+        timerEndsAt: null,
+        updatedAt: new Date().toISOString(),
+      }));
       resetPlayers.forEach((p) => saveToPlayerVault(p));
 
       try {

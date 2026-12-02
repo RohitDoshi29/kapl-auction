@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useRef, lazy, Suspense } from 'react';
-import { AgeGroup, PlayerRecord, Team, PlayerRole } from '@/lib/cricketTypes';
+import { AgeGroup, AuctionState, PlayerRecord, Team, PlayerRole } from '@/lib/cricketTypes';
 import { formatAgeGroup, formatPlayerExperience, formatPlayerRole, formatMoney, getPlayerStatusLabel, inferAgeGroup } from '@/lib/utils';
 import { useAuth } from '@/contexts/AuthContext';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -35,6 +35,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { AuctionSaleLog } from '@/hooks/useAuction';
+import { useLiveBidSync } from '@/hooks/useLiveBidSync';
 import { BigScreenTvStage } from '@/components/auction/BigScreenTvStage';
 const AddPlayerModal = lazy(() => import('@/components/auction/AddPlayerModal'));
 
@@ -53,7 +54,10 @@ interface SinglePlayerAuctionStageProps {
   onPrev?: () => void;
   onSpotlightPlayer?: (player: PlayerRecord) => void;
   currentBid?: number;
+  activeStatePlayerId?: string | null;
+  auctionStatus?: AuctionState['status'];
   highestBidderTeamId?: string | null;
+  onSyncLiveBid?: (amount: number, expectedPlayerId?: string) => Promise<void> | void;
   onDecideSold?: (playerId: string, teamId: string, amount: number) => void;
   onDecideUnsold?: (playerId: string) => void;
   onRevert?: (playerId: string) => void;
@@ -76,7 +80,10 @@ export function SinglePlayerAuctionStage({
   onPrev = () => {},
   onSpotlightPlayer,
   currentBid,
+  activeStatePlayerId,
+  auctionStatus,
   highestBidderTeamId,
+  onSyncLiveBid,
   onDecideSold = () => {},
   onDecideUnsold = () => {},
   onRevert = () => {},
@@ -139,7 +146,20 @@ export function SinglePlayerAuctionStage({
 
   // Selected team for Admin hammer decision
   const [selectedTeamId, setSelectedTeamId] = useState<string>(teams?.[0]?.id || '');
-  const [soldAmount, setSoldAmount] = useState<number>(100);
+
+  const {
+    bidAmount: soldAmount,
+    incrementBid,
+    resetToBasePrice,
+    handleInputChange,
+    commitInput,
+    cancelPendingSync,
+  } = useLiveBidSync({
+    player,
+    syncedCurrentBid: currentBid,
+    activeStatePlayerId,
+    onSyncLiveBid,
+  });
 
   // Selected team for Owner / Franchise Hub inspection
   const [activeOwnerTeamId, setActiveOwnerTeamId] = useState<string>(() => {
@@ -155,32 +175,25 @@ export function SinglePlayerAuctionStage({
     }
   }, [userOwnedTeam, teams, activeOwnerTeamId]);
 
-  // Sync sold amount & valid team selection when spotlight player or division changes
+  // Keep valid team selection synced without resetting bid amount on team selection
   useEffect(() => {
-    if (player) {
-      setSoldAmount(player.soldPrice || player.basePrice || 100);
-      if (player.teamId && (teams || []).some((t) => t.id === player.teamId)) {
-        setSelectedTeamId(player.teamId);
-      } else if ((teams || []).length > 0 && (!selectedTeamId || !(teams || []).some((t) => t.id === selectedTeamId))) {
-        setSelectedTeamId(teams[0].id);
-      }
-    } else if ((teams || []).length > 0 && (!selectedTeamId || !(teams || []).some((t) => t.id === selectedTeamId))) {
+    if (player?.teamId && (teams || []).some((t) => t.id === player.teamId)) {
+      setSelectedTeamId(player.teamId);
+    }
+  }, [player?.id, player?.teamId, teams]);
+
+  useEffect(() => {
+    if ((teams || []).length > 0 && (!selectedTeamId || !(teams || []).some((t) => t.id === selectedTeamId))) {
       setSelectedTeamId(teams[0].id);
     }
-  }, [player, teams, selectedTeamId]);
+  }, [teams, selectedTeamId]);
 
-  // Sync admin decision team and sold price when a live bid is placed
+  // Sync admin decision team when a live bid specifies highestBidderTeamId
   useEffect(() => {
     if (highestBidderTeamId && (teams || []).some((t) => t.id === highestBidderTeamId)) {
       setSelectedTeamId(highestBidderTeamId);
     }
   }, [highestBidderTeamId, teams]);
-
-  useEffect(() => {
-    if (currentBid && currentBid > 0) {
-      setSoldAmount(currentBid);
-    }
-  }, [currentBid]);
 
   const fallbackTeam: Team = {
     id: 'placeholder',
@@ -283,6 +296,7 @@ export function SinglePlayerAuctionStage({
       toast.error(`Sold amount cannot be less than base price (${formatMoney(player.basePrice)})`);
       return;
     }
+    cancelPendingSync();
     onDecideSold(player.id, selectedTeamId, soldAmount);
   };
 
@@ -717,23 +731,47 @@ export function SinglePlayerAuctionStage({
 
                   {/* Step 2: Final Sold Price */}
                   <div className="space-y-2">
-                    <Label className="text-xs font-bold text-muted-foreground uppercase tracking-wider">
-                      2. Final Sold Amount
-                    </Label>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <Label className="text-xs font-bold text-muted-foreground uppercase tracking-wider">
+                        2. Live Bid / Final Sold Amount
+                      </Label>
+                      <span className="text-[10px] font-semibold text-amber-400/90">
+                        Syncs live to Big Screen TV
+                      </span>
+                    </div>
 
                     <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
-                      <div className="relative flex-1 min-w-0">
-                        <span className="absolute left-3.5 top-1/2 -translate-y-1/2 font-bold text-muted-foreground">
-                          ₹
-                        </span>
-                        <Input
-                          type="number"
-                          value={soldAmount}
-                          onChange={(e) => setSoldAmount(Number(e.target.value) || 0)}
-                          className="pl-8 text-lg font-black tracking-tight h-11 bg-white/[0.03] border-white/10 rounded-xl"
-                          min={player.basePrice}
-                          step={50}
-                        />
+                      <div className="flex items-center gap-2 flex-1 min-w-0">
+                        <div className="relative flex-1 min-w-0">
+                          <span className="absolute left-3.5 top-1/2 -translate-y-1/2 font-bold text-muted-foreground">
+                            ₹
+                          </span>
+                          <Input
+                            type="number"
+                            value={soldAmount || ''}
+                            onChange={(e) => handleInputChange(e.target.value)}
+                            onBlur={commitInput}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                commitInput();
+                              }
+                            }}
+                            className="pl-8 text-lg font-black tracking-tight h-11 bg-white/[0.03] border-white/10 rounded-xl"
+                            min={player.basePrice}
+                            step={50}
+                          />
+                        </div>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={resetToBasePrice}
+                          className="h-11 px-3 text-xs rounded-xl shrink-0"
+                          title="Reset to Base Price"
+                        >
+                          Reset
+                        </Button>
                       </div>
 
                       {/* Quick Increments */}
@@ -745,7 +783,7 @@ export function SinglePlayerAuctionStage({
                             variant="outline"
                             size="sm"
                             className="h-11 px-1.5 sm:px-2.5 font-bold text-xs rounded-xl sm:flex-1 sm:min-w-[52px] touch-manipulation"
-                            onClick={() => setSoldAmount((prev) => prev + inc)}
+                            onClick={() => incrementBid(inc)}
                           >
                             +{inc}
                           </Button>
@@ -803,7 +841,10 @@ export function SinglePlayerAuctionStage({
                             size="lg"
                             variant="destructive"
                             className="min-h-[48px] h-auto py-2.5 font-black text-sm gap-2 rounded-xl"
-                            onClick={() => onDecideUnsold(player.id)}
+                            onClick={() => {
+                              cancelPendingSync();
+                              onDecideUnsold(player.id);
+                            }}
                           >
                             <XCircle className="w-5 h-5 shrink-0" />
                             <span>Mark UNSOLD</span>
@@ -1282,6 +1323,12 @@ export function SinglePlayerAuctionStage({
         tournamentId={tournamentId}
         selectedCategory={selectedCategory}
         selectedAgeGroup={selectedAgeGroup}
+        currentBid={
+          !activeStatePlayerId || activeStatePlayerId === player.id ? currentBid : undefined
+        }
+        auctionStatus={
+          !activeStatePlayerId || activeStatePlayerId === player.id ? auctionStatus : undefined
+        }
         isAdmin={isAdmin}
         onPrev={onPrev}
         onNext={onNext}
