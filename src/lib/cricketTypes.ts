@@ -95,6 +95,7 @@ export interface PlayerRecord {
   playerStatus?: string;
   experience?: 'new' | 'season_2' | 'season_1' | 'veteran';
   previousTeam?: string;
+  playerNotes?: string;
   pastAchievements?: string;
   bio?: string;
   createdAt?: string;

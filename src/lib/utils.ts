@@ -87,6 +87,30 @@ export function formatPlayerExperience(experience?: string | null): string | nul
 }
 
 /**
+ * Normalize optional profile text fields, stripping empty placeholders like '-' or 'N/A'.
+ */
+export function normalizeOptionalText(val: unknown): string | undefined {
+  const cleaned = String(val ?? '').trim();
+  if (!cleaned || cleaned === '-' || cleaned.toLowerCase() === 'n/a') {
+    return undefined;
+  }
+  return cleaned;
+}
+
+/**
+ * Collapse multi-line player notes/achievements into clean bullet-separated prose for compact cards.
+ */
+export function formatMultilineInline(val: unknown): string | undefined {
+  const normalized = normalizeOptionalText(val);
+  if (!normalized) return undefined;
+  return normalized
+    .split(/\r?\n+/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .join(' • ');
+}
+
+/**
  * Strip `undefined` fields recursively so Firestore never rejects writes.
  */
 export function stripUndefined<T extends Record<string, any>>(obj: T): T {

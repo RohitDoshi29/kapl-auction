@@ -45,6 +45,7 @@ import { toast } from 'sonner';
 const AddPlayerModal = lazy(() => import('@/components/auction/AddPlayerModal'));
 import { ExportRegistrationsDialog } from '@/components/cricket/ExportRegistrationsDialog';
 import { ClearPlayersDialog } from '@/components/auction/ClearPlayersDialog';
+import { PlayerHighlights } from '@/components/auction/PlayerHighlights';
 
 interface AdminAuctionDeskProps {
   playerPool: PlayerRecord[];
@@ -414,6 +415,8 @@ export function AdminAuctionDesk({
                     <span className="text-sm font-black text-amber-400">{formatMoney(soldPrice)}</span>
                   </div>
                 </div>
+
+                <PlayerHighlights player={currentPlayer} />
               </div>
 
               {/* Right 8 Cols: Franchise Selector & Final Hammer Controls */}

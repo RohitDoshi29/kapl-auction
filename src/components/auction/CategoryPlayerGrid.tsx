@@ -17,6 +17,7 @@ import {
   DialogFooter,
 } from '@/components/ui/dialog';
 import { TeamBadge } from '@/components/cricket/TeamBadge';
+import { PlayerHighlights } from '@/components/auction/PlayerHighlights';
 
 interface CategoryPlayerGridProps {
   players: PlayerRecord[];
@@ -382,6 +383,8 @@ export function CategoryPlayerGrid({
                   </span>
                 </div>
               </div>
+
+              <PlayerHighlights player={previewPlayer} />
 
               <div className="flex items-center justify-between p-3 rounded-2xl bg-white/[0.03] border border-white/5">
                 <div>

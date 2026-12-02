@@ -3,6 +3,7 @@ import { AgeGroup, AuctionState, PlayerRecord, PlayerRole, Team } from '@/lib/cr
 import {
   formatAgeGroup,
   formatMoney,
+  formatMultilineInline,
   formatPlayerExperience,
   formatPlayerRole,
   getPlayerStatusLabel,
@@ -13,6 +14,7 @@ import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { TeamBadge } from '@/components/cricket/TeamBadge';
+import { PlayerHighlights } from '@/components/auction/PlayerHighlights';
 import {
   ChevronLeft,
   ChevronRight,
@@ -199,6 +201,10 @@ export function BigScreenTvStage({
       : 'Male';
   const statusLabel = getPlayerStatusLabel(player.playerStatus, player.experience);
   const experienceLabel = formatPlayerExperience(player.experience);
+  const hasStoryHighlights = Boolean(
+    formatMultilineInline(player.playerNotes || player.bio) ||
+      formatMultilineInline(player.pastAchievements),
+  );
 
   return (
     <dialog
@@ -348,10 +354,16 @@ export function BigScreenTvStage({
                   )}
                 </div>
 
-                {/* Avatar + Identity + Styles */}
-                <div className="flex flex-col items-center justify-center my-2 sm:my-3 min-w-0 w-full">
-                  <div className="relative mb-3 sm:mb-4 shrink-0">
-                    <Avatar className="w-28 h-28 sm:w-36 sm:h-36 md:w-44 md:h-44 xl:w-48 xl:h-48 border-4 border-amber-400 shadow-2xl shadow-amber-500/20 rounded-full">
+                {/* Avatar + Identity + Styles + Notes & Achievements */}
+                <div className="flex flex-col items-center justify-center my-1.5 sm:my-2 min-w-0 min-h-0 flex-1 w-full overflow-y-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                  <div className={`relative shrink-0 ${hasStoryHighlights ? 'mb-2 sm:mb-3' : 'mb-3 sm:mb-4'}`}>
+                    <Avatar
+                      className={`border-4 border-amber-400 shadow-2xl shadow-amber-500/20 rounded-full ${
+                        hasStoryHighlights
+                          ? 'w-24 h-24 sm:w-32 sm:h-32 md:w-36 md:h-36 xl:w-40 xl:h-40'
+                          : 'w-28 h-28 sm:w-36 sm:h-36 md:w-44 md:h-44 xl:w-48 xl:h-48'
+                      }`}
+                    >
                       <AvatarImage
                         src={player.photoUrl || undefined}
                         alt={player.name}
@@ -370,7 +382,7 @@ export function BigScreenTvStage({
                   </div>
 
                   {/* Badges Row: Role, Gender (+ Age Group), New Player (when applicable) / History */}
-                  <div className="flex flex-wrap items-center justify-center gap-2 mb-2">
+                  <div className="flex flex-wrap items-center justify-center gap-2 mb-1.5">
                     {getRoleBadge(player.role)}
                     <Badge
                       variant="outline"
@@ -396,24 +408,33 @@ export function BigScreenTvStage({
                   </div>
 
                   {/* Large Player Name */}
-                  <h2 className="text-[clamp(1.85rem,1.25rem+2.1vw,3.75rem)] leading-tight font-black text-white tracking-tight break-words max-w-full px-2">
+                  <h2
+                    className={`leading-tight font-black text-white tracking-tight break-words max-w-full px-2 ${
+                      hasStoryHighlights
+                        ? 'text-[clamp(1.65rem,1.15rem+1.8vw,3.25rem)]'
+                        : 'text-[clamp(1.85rem,1.25rem+2.1vw,3.75rem)]'
+                    }`}
+                  >
                     {player.name}
                   </h2>
 
                   {/* Batting Style, Bowling Style & Previous Team */}
-                  <div className="flex items-center justify-center gap-2 sm:gap-3 text-xs sm:text-sm lg:text-base text-slate-200 mt-2.5 flex-wrap">
-                    <span className="bg-white/[0.05] border border-white/15 px-3 py-1.5 rounded-xl font-semibold">
+                  <div className="flex items-center justify-center gap-2 sm:gap-2.5 text-xs sm:text-sm lg:text-base text-slate-200 mt-2 flex-wrap">
+                    <span className="bg-white/[0.05] border border-white/15 px-3 py-1 rounded-xl font-semibold">
                       🏏 Batting: {player.battingStyle || 'Right-hand bat'}
                     </span>
-                    <span className="bg-white/[0.05] border border-white/15 px-3 py-1.5 rounded-xl font-semibold">
+                    <span className="bg-white/[0.05] border border-white/15 px-3 py-1 rounded-xl font-semibold">
                       ⚡ Bowling: {player.bowlingStyle || 'None'}
                     </span>
                     {player.previousTeam && (
-                      <span className="bg-amber-500/10 border border-amber-500/30 text-amber-200 px-3 py-1.5 rounded-xl font-semibold">
+                      <span className="bg-amber-500/10 border border-amber-500/30 text-amber-200 px-3 py-1 rounded-xl font-semibold">
                         🏟️ Prev Team: {player.previousTeam}
                       </span>
                     )}
                   </div>
+
+                  {/* Player Note & Past Achievements */}
+                  <PlayerHighlights player={player} variant="tv" className="mt-2.5" />
                 </div>
 
                 {/* BASE PRICE & LIVE CURRENT BID PANEL */}

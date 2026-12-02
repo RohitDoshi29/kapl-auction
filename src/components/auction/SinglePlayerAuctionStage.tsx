@@ -37,6 +37,7 @@ import { toast } from 'sonner';
 import { AuctionSaleLog } from '@/hooks/useAuction';
 import { useLiveBidSync } from '@/hooks/useLiveBidSync';
 import { BigScreenTvStage } from '@/components/auction/BigScreenTvStage';
+import { PlayerHighlights } from '@/components/auction/PlayerHighlights';
 const AddPlayerModal = lazy(() => import('@/components/auction/AddPlayerModal'));
 
 interface SinglePlayerAuctionStageProps {
@@ -658,6 +659,8 @@ export function SinglePlayerAuctionStage({
                   </div>
                 )}
               </div>
+
+              <PlayerHighlights player={player} />
             </div>
 
             {/* Right Side: Admin Decision Panel (Admin Only) + Franchise Status & Analytics Hub (Owner + Admin) */}

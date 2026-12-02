@@ -23,7 +23,7 @@ import {
   PlayerRole,
   Team,
 } from '@/lib/cricketTypes';
-import { formatPlayerRole, inferAgeGroup, stripUndefined } from '@/lib/utils';
+import { formatPlayerRole, inferAgeGroup, normalizeOptionalText, stripUndefined } from '@/lib/utils';
 import { useAuth, syncPlayerToAuctionAndTournament } from '@/contexts/AuthContext';
 import { saveToPlayerVault, removePlayerFromLocalStores, clearLocalPlayersForTournament } from '@/lib/exportRegistrations';
 import { toast } from 'sonner';
@@ -52,9 +52,10 @@ function mapFirestorePlayerDoc(p: any, fallbackTournamentId: string): PlayerReco
     ageGroup: inferAgeGroup(tId, gender, p.age_group || p.ageGroup),
     playerStatus: p.player_status || p.playerStatus || undefined,
     experience: p.experience || undefined,
-    previousTeam: p.previous_team || p.previousTeam || undefined,
-    pastAchievements: p.past_achievements || p.pastAchievements || undefined,
-    bio: p.bio || undefined,
+    previousTeam: normalizeOptionalText(p.previous_team || p.previousTeam),
+    playerNotes: normalizeOptionalText(p.player_notes || p.playerNotes || p.bio),
+    pastAchievements: normalizeOptionalText(p.past_achievements || p.pastAchievements),
+    bio: normalizeOptionalText(p.bio),
     createdAt: p.created_at || p.createdAt || undefined,
     updatedAt: p.updated_at || p.updatedAt || undefined,
   };
@@ -1690,6 +1691,9 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
           jersey_number: targetPlayer.jerseyNumber ?? null,
           gender: targetPlayer.gender || (dbTournamentId === 'kapl-3-womens' ? 'female' : 'male'),
           age_group: targetPlayer.ageGroup || inferAgeGroup(dbTournamentId, targetPlayer.gender),
+          previous_team: targetPlayer.previousTeam ?? null,
+          player_notes: targetPlayer.playerNotes ?? null,
+          past_achievements: targetPlayer.pastAchievements ?? null,
           base_price: minBasePrice,
           team_id: targetTeam.id,
           sold_price: soldPrice,
@@ -1938,6 +1942,9 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
           jersey_number: targetPlayer.jerseyNumber ?? null,
           gender: targetPlayer.gender || (dbTournamentId === 'kapl-3-womens' ? 'female' : 'male'),
           age_group: targetPlayer.ageGroup || inferAgeGroup(dbTournamentId, targetPlayer.gender),
+          previous_team: targetPlayer.previousTeam ?? null,
+          player_notes: targetPlayer.playerNotes ?? null,
+          past_achievements: targetPlayer.pastAchievements ?? null,
           base_price: targetPlayer.basePrice || 100,
           auction_status: 'unsold',
           team_id: null,
