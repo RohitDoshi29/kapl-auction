@@ -6,7 +6,13 @@ import { useSunlightMode } from '@/hooks/useSunlightMode';
 import { firestore } from '@/integrations/firebase/client';
 import { collection, doc, getDocs, setDoc } from 'firebase/firestore';
 import { DEFAULT_TEAMS, DEFAULT_WOMENS_TEAMS, Team } from '@/lib/cricketTypes';
-import { stripUndefined } from '@/lib/utils';
+import {
+  isEmailTeamOwner,
+  isValidEmailAddress,
+  parseOwnerEmails,
+  resolveTeamOwnerEmails,
+  stripUndefined,
+} from '@/lib/utils';
 import { isSoundEnabled, setSoundEnabled, playBoundaryFour } from '@/lib/soundEffects';
 import { Header } from '@/components/cricket/Header';
 import { TeamBadge } from '@/components/cricket/TeamBadge';
@@ -43,6 +49,7 @@ import {
   Save,
   RefreshCw,
   Sliders,
+  X,
 } from 'lucide-react';
 
 interface CoAdminEntry {
@@ -167,10 +174,12 @@ export default function Settings() {
         const syncedMeta: Record<string, TeamMetaCache> = { ...metaMap };
         const mapped: Team[] = data.map((t) => {
           const fallbackTeam = defaults.find((d) => d.id === t.id);
+          const resolvedOwnerEmails = resolveTeamOwnerEmails(t);
           syncedMeta[t.id] = {
             ...(syncedMeta[t.id] || {}),
             ownerName: t.owner_name ?? null,
-            ownerEmail: t.owner_email ?? null,
+            ownerEmail: resolvedOwnerEmails[0] ?? null,
+            ownerEmails: resolvedOwnerEmails,
             ownerUserId: t.owner_user_id ?? null,
           };
           return {
@@ -186,7 +195,8 @@ export default function Settings() {
             remainingPurse: Number(t.remaining_purse ?? t.initial_purse ?? 10000),
             maxSquadSize: t.max_squad_size || 10,
             ownerName: t.owner_name ?? undefined,
-            ownerEmail: t.owner_email ?? null,
+            ownerEmail: resolvedOwnerEmails[0] ?? null,
+            ownerEmails: resolvedOwnerEmails,
             ownerUserId: t.owner_user_id ?? null,
           };
         });
@@ -244,7 +254,7 @@ export default function Settings() {
     const team = teams.find((t) => t.id === selectedOwnerTeamId);
     if (team) {
       setOwnerName(team.ownerName || '');
-      setOwnerEmail(team.ownerEmail || '');
+      setOwnerEmail(resolveTeamOwnerEmails(team).join(', '));
       setOwnerUuid(team.ownerUserId || '');
     }
   }, [selectedOwnerTeamId, teams]);
@@ -362,10 +372,15 @@ export default function Settings() {
       toast.error('Please enter the Team Owner name');
       return;
     }
-    const cleanEmail = ownerEmail.trim().toLowerCase();
+    const parsedEmails = parseOwnerEmails(ownerEmail);
     const cleanUuid = ownerUuid.trim();
-    if (!cleanEmail || !cleanEmail.includes('@')) {
-      toast.error('Please enter a valid Team Owner email address');
+    if (parsedEmails.length === 0) {
+      toast.error('Please enter at least one Team Owner email address');
+      return;
+    }
+    const invalidEmails = parsedEmails.filter((em) => !isValidEmailAddress(em));
+    if (invalidEmails.length > 0) {
+      toast.error(`Invalid email address: ${invalidEmails.join(', ')}`);
       return;
     }
     if (cleanUuid && !UUID_REGEX.test(cleanUuid)) {
@@ -380,6 +395,21 @@ export default function Settings() {
     try {
       const cleanName = ownerName.trim();
       const now = new Date().toISOString();
+      const primaryEmail = parsedEmails[0] || null;
+
+      // Revoke owner role for any emails removed from this franchise
+      const currentAssignments = readJsonMap<Record<string, RoleAssignmentRecord>>('kapl_role_assignments', {});
+      const prevEmails = new Set<string>(resolveTeamOwnerEmails(team));
+      Object.values(currentAssignments).forEach((rec) => {
+        if (rec.role === 'owner' && rec.teamId === team.id) {
+          prevEmails.add(rec.email.toLowerCase().trim());
+        }
+      });
+      for (const oldEmail of prevEmails) {
+        if (!parsedEmails.includes(oldEmail)) {
+          await revokeRoleByEmail(oldEmail, 'owner');
+        }
+      }
 
       await setDoc(
         doc(firestore, 'teams', team.id),
@@ -393,7 +423,8 @@ export default function Settings() {
           remaining_purse: team.remainingPurse ?? team.initialPurse ?? 10000,
           max_squad_size: team.maxSquadSize || 10,
           owner_name: cleanName,
-          owner_email: cleanEmail,
+          owner_email: primaryEmail,
+          owner_emails: parsedEmails,
           owner_user_id: cleanUuid || null,
           updated_at: now,
         }),
@@ -402,17 +433,20 @@ export default function Settings() {
 
       updateTeamMetadataCache(team.id, {
         ownerName: cleanName,
-        ownerEmail: cleanEmail,
+        ownerEmail: primaryEmail,
+        ownerEmails: parsedEmails,
         ownerUserId: cleanUuid || null,
       });
 
-      await assignRoleByEmail(cleanEmail, 'owner', {
-        teamName: team.name,
-        teamId: team.id,
-        title: 'Team Owner',
-        assignedBy: profile?.name || user?.email || 'Admin',
-        userId: cleanUuid || undefined,
-      });
+      for (const [idx, email] of parsedEmails.entries()) {
+        await assignRoleByEmail(email, 'owner', {
+          teamName: team.name,
+          teamId: team.id,
+          title: parsedEmails.length > 1 && idx > 0 ? 'Co-Owner' : 'Team Owner',
+          assignedBy: profile?.name || user?.email || 'Admin',
+          userId: idx === 0 ? (cleanUuid || undefined) : undefined,
+        });
+      }
 
       if (cleanUuid) {
         const dbRoleRes = await assignUserRole(cleanUuid, 'owner');
@@ -423,7 +457,9 @@ export default function Settings() {
 
       refreshRoleDirectory();
       await fetchAllTeams();
-      toast.success(`Assigned ${cleanName} (${cleanEmail}) as Owner of ${team.name}`);
+      toast.success(
+        `Assigned ${cleanName} (${parsedEmails.join(', ')}) as ${parsedEmails.length > 1 ? 'Owners' : 'Owner'} of ${team.name}`
+      );
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to assign team owner';
       toast.error(message);
@@ -441,6 +477,7 @@ export default function Settings() {
         {
           owner_name: null,
           owner_email: null,
+          owner_emails: [],
           owner_user_id: null,
           updated_at: now,
         },
@@ -450,6 +487,7 @@ export default function Settings() {
       updateTeamMetadataCache(team.id, {
         ownerName: null,
         ownerEmail: null,
+        ownerEmails: [],
         ownerUserId: null,
       });
       try {
@@ -459,12 +497,9 @@ export default function Settings() {
       }
 
       const currentAssignments = readJsonMap<Record<string, RoleAssignmentRecord>>('kapl_role_assignments', {});
-      const emailsToRevoke = new Set<string>();
+      const emailsToRevoke = new Set<string>(resolveTeamOwnerEmails(team));
       const uuidsToRevoke = new Set<string>();
 
-      if (team.ownerEmail) {
-        emailsToRevoke.add(team.ownerEmail.toLowerCase().trim());
-      }
       if (team.ownerUserId && UUID_REGEX.test(team.ownerUserId)) {
         uuidsToRevoke.add(team.ownerUserId);
       }
@@ -475,7 +510,7 @@ export default function Settings() {
       Object.values(currentAssignments).forEach((rec) => {
         if (
           rec.role === 'owner' &&
-          (rec.teamId === team.id || (team.ownerEmail && rec.email.toLowerCase().trim() === team.ownerEmail.toLowerCase().trim()))
+          (rec.teamId === team.id || isEmailTeamOwner(team, rec.email))
         ) {
           emailsToRevoke.add(rec.email.toLowerCase().trim());
           if (rec.userId && UUID_REGEX.test(rec.userId)) {
@@ -497,7 +532,7 @@ export default function Settings() {
       setTeams((prev) =>
         prev.map((t) =>
           t.id === team.id
-            ? { ...t, ownerName: undefined, ownerEmail: null, ownerUserId: null }
+            ? { ...t, ownerName: undefined, ownerEmail: null, ownerEmails: [], ownerUserId: null }
             : t
         )
       );
@@ -529,33 +564,37 @@ export default function Settings() {
     try {
       if (rec.role === 'owner') {
         const matchingTeams = teams.filter(
-          (t) =>
-            (rec.teamId && t.id === rec.teamId) ||
-            (t.ownerEmail || '').toLowerCase().trim() === cleanEmail
+          (t) => (rec.teamId && t.id === rec.teamId) || isEmailTeamOwner(t, cleanEmail)
         );
         for (const team of matchingTeams) {
+          const remainingEmails = resolveTeamOwnerEmails(team).filter((em) => em !== cleanEmail);
+          const nextPrimary = remainingEmails[0] || null;
           await setDoc(
             doc(firestore, 'teams', team.id),
             {
-              owner_name: null,
-              owner_email: null,
-              owner_user_id: null,
+              owner_name: remainingEmails.length > 0 ? (team.ownerName || null) : null,
+              owner_email: nextPrimary,
+              owner_emails: remainingEmails,
+              owner_user_id: remainingEmails.length > 0 ? (team.ownerUserId || null) : null,
               updated_at: new Date().toISOString(),
             },
             { merge: true }
           );
           updateTeamMetadataCache(team.id, {
-            ownerName: null,
-            ownerEmail: null,
-            ownerUserId: null,
+            ownerName: remainingEmails.length > 0 ? (team.ownerName || null) : null,
+            ownerEmail: nextPrimary,
+            ownerEmails: remainingEmails,
+            ownerUserId: remainingEmails.length > 0 ? (team.ownerUserId || null) : null,
           });
-          try {
-            localStorage.removeItem(`kapl_team_meta_${team.id}`);
-          } catch {
-            // Ignore storage quota issues
-          }
-          if (team.ownerUserId && UUID_REGEX.test(team.ownerUserId)) {
-            await revokeUserRole(team.ownerUserId, 'owner');
+          if (remainingEmails.length === 0) {
+            try {
+              localStorage.removeItem(`kapl_team_meta_${team.id}`);
+            } catch {
+              // Ignore storage quota issues
+            }
+            if (team.ownerUserId && UUID_REGEX.test(team.ownerUserId)) {
+              await revokeUserRole(team.ownerUserId, 'owner');
+            }
           }
         }
       }
@@ -698,10 +737,9 @@ export default function Settings() {
     (t) => (t.tournamentId || 'kapl-3-mens') === ownerDivisionFilter
   );
   const selectedOwnerTeam = teams.find((t) => t.id === selectedOwnerTeamId) || null;
+  const draftOwnerEmails = parseOwnerEmails(ownerEmail);
   const assignedTeamOwnerEmails = new Set(
-    teams
-      .map((t) => (t.ownerEmail || '').toLowerCase().trim())
-      .filter(Boolean)
+    teams.flatMap((t) => resolveTeamOwnerEmails(t))
   );
   const unlinkedOwnerRoles = Object.values(roleAssignments).filter(
     (rec) => rec.role === 'owner' && !assignedTeamOwnerEmails.has(rec.email.toLowerCase().trim())
@@ -998,7 +1036,7 @@ export default function Settings() {
                     Assign Team Owner Role
                   </CardTitle>
                   <CardDescription className="text-xs">
-                    Assign a Team Owner to any Men&apos;s or Women&apos;s franchise. Updates the team record in Firestore and binds their Owner Hub automatically on sign-in.
+                    Assign one or multiple Owner / Co-Owner emails to any Men&apos;s or Women&apos;s franchise. All listed emails unlock the Owner Hub automatically on sign-in.
                   </CardDescription>
                 </CardHeader>
                 <CardContent>
@@ -1046,11 +1084,17 @@ export default function Settings() {
                           <SelectValue placeholder="Choose a team..." />
                         </SelectTrigger>
                         <SelectContent>
-                          {filteredOwnerTeams.map((t) => (
-                            <SelectItem key={t.id} value={t.id}>
-                              {t.name} {t.ownerName ? `— Owner: ${t.ownerName}` : '(Unassigned)'}
-                            </SelectItem>
-                          ))}
+                          {filteredOwnerTeams.map((t) => {
+                            const tEmails = resolveTeamOwnerEmails(t);
+                            return (
+                              <SelectItem key={t.id} value={t.id}>
+                                {t.name}{' '}
+                                {t.ownerName
+                                  ? `— Owner: ${t.ownerName}${tEmails.length > 1 ? ` (${tEmails.length} emails)` : ''}`
+                                  : '(Unassigned)'}
+                              </SelectItem>
+                            );
+                          })}
                         </SelectContent>
                       </Select>
                     </div>
@@ -1059,7 +1103,7 @@ export default function Settings() {
                       <Label htmlFor="owner-name">Owner Name *</Label>
                       <Input
                         id="owner-name"
-                        placeholder="Owner full name"
+                        placeholder="Owner / Co-Owners name"
                         value={ownerName}
                         onChange={(e) => setOwnerName(e.target.value)}
                         required
@@ -1067,19 +1111,52 @@ export default function Settings() {
                     </div>
 
                     <div className="space-y-1.5">
-                      <Label htmlFor="owner-email">Owner Email *</Label>
+                      <Label htmlFor="owner-email">Owner Email(s) *</Label>
                       <Input
                         id="owner-email"
-                        type="email"
-                        placeholder="owner@example.com"
+                        type="text"
+                        placeholder="owner1@example.com, owner2@example.com"
+                        aria-describedby="owner-email-hint"
                         value={ownerEmail}
                         onChange={(e) => setOwnerEmail(e.target.value)}
                         required
                       />
+                      <p id="owner-email-hint" className="text-[11px] text-muted-foreground">
+                        Separate multiple co-owner emails with commas (e.g. a@gmail.com, b@gmail.com).
+                      </p>
+                      {draftOwnerEmails.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5 pt-1">
+                          {draftOwnerEmails.map((em) => {
+                            const valid = isValidEmailAddress(em);
+                            return (
+                              <span
+                                key={em}
+                                className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full border ${
+                                  valid
+                                    ? 'bg-amber-500/15 text-amber-200 border-amber-500/35'
+                                    : 'bg-destructive/15 text-destructive border-destructive/40'
+                                }`}
+                              >
+                                <span className="truncate max-w-[210px]">{em}</span>
+                                <button
+                                  type="button"
+                                  aria-label={`Remove ${em}`}
+                                  onClick={() =>
+                                    setOwnerEmail(draftOwnerEmails.filter((item) => item !== em).join(', '))
+                                  }
+                                  className="rounded-full p-0.5 hover:bg-white/15"
+                                >
+                                  <X className="w-3 h-3" aria-hidden="true" />
+                                </button>
+                              </span>
+                            );
+                          })}
+                        </div>
+                      )}
                     </div>
 
                     <div className="space-y-1.5">
-                      <Label htmlFor="owner-uuid">Owner Firebase UID (Optional)</Label>
+                      <Label htmlFor="owner-uuid">Primary Owner Firebase UID (Optional)</Label>
                       <Input
                         id="owner-uuid"
                         placeholder="Optional UID for Firestore user_roles & owner_user_id"
@@ -1095,9 +1172,16 @@ export default function Settings() {
                         className="flex-1 bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold gap-2"
                       >
                         <Crown className="w-4 h-4" />
-                        {isSavingOwner ? 'Saving Team Owner...' : 'Save Team Owner'}
+                        {isSavingOwner
+                          ? 'Saving Team Owner...'
+                          : draftOwnerEmails.length > 1
+                            ? `Save ${draftOwnerEmails.length} Team Owners`
+                            : 'Save Team Owner'}
                       </Button>
-                      {selectedOwnerTeam && (selectedOwnerTeam.ownerEmail || selectedOwnerTeam.ownerName || selectedOwnerTeam.ownerUserId) && (
+                      {selectedOwnerTeam &&
+                        (resolveTeamOwnerEmails(selectedOwnerTeam).length > 0 ||
+                          selectedOwnerTeam.ownerName ||
+                          selectedOwnerTeam.ownerUserId) && (
                         <Button
                           type="button"
                           variant="destructive"
@@ -1120,53 +1204,71 @@ export default function Settings() {
                     Franchise Owners ({filteredOwnerTeams.length})
                   </CardTitle>
                   <CardDescription className="text-xs">
-                    Click a franchise to edit its owner or remove the current owner assignment.
+                    Click a franchise to edit its owner emails or remove the current owner assignment.
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-2 max-h-[430px] overflow-y-auto pr-1">
-                  {filteredOwnerTeams.map((team) => (
-                    <div
-                      key={team.id}
-                      className="flex items-center justify-between gap-2 p-3 rounded-xl bg-white/[0.03] border border-white/[0.08]"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => setSelectedOwnerTeamId(team.id)}
-                        className="flex items-center gap-2.5 min-w-0 text-left flex-1"
+                  {filteredOwnerTeams.map((team) => {
+                    const teamEmails = resolveTeamOwnerEmails(team);
+                    const hasOwnerAssigned = Boolean(
+                      teamEmails.length > 0 || team.ownerName || team.ownerUserId
+                    );
+                    return (
+                      <div
+                        key={team.id}
+                        className="flex items-center justify-between gap-2 p-3 rounded-xl bg-white/[0.03] border border-white/[0.08]"
                       >
-                        <TeamBadge team={team} size="sm" />
-                        <div className="min-w-0 flex-1">
-                          <p className="font-bold text-sm truncate">{team.name}</p>
-                          <p className="text-xs text-muted-foreground truncate">
-                            {team.ownerName
-                              ? `${team.ownerName}${team.ownerEmail ? ` • ${team.ownerEmail}` : ''}`
-                              : team.ownerEmail || 'No owner assigned'}
-                          </p>
-                        </div>
-                      </button>
-                      {team.ownerEmail || team.ownerName || team.ownerUserId ? (
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          disabled={isSavingOwner}
-                          onClick={() => handleRemoveTeamOwner(team)}
-                          className="min-h-[44px] min-w-[44px] sm:min-h-9 sm:min-w-9 text-rose-400 hover:text-rose-300 hover:bg-rose-500/10 shrink-0"
-                          title={`Delete owner role for ${team.name}`}
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </Button>
-                      ) : (
-                        <Button
-                          variant="outline"
-                          size="sm"
+                        <button
+                          type="button"
                           onClick={() => setSelectedOwnerTeamId(team.id)}
-                          className="min-h-[40px] sm:min-h-0 text-xs shrink-0"
+                          className="flex items-center gap-2.5 min-w-0 text-left flex-1"
                         >
-                          Assign
-                        </Button>
-                      )}
-                    </div>
-                  ))}
+                          <TeamBadge team={team} size="sm" />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <p className="font-bold text-sm truncate">{team.name}</p>
+                              {teamEmails.length > 1 && (
+                                <Badge
+                                  variant="outline"
+                                  className="text-[10px] border-amber-500/35 text-amber-300 bg-amber-500/10"
+                                >
+                                  {teamEmails.length} Co-Owners
+                                </Badge>
+                              )}
+                            </div>
+                            <p className="text-xs text-muted-foreground break-words line-clamp-2">
+                              {team.ownerName
+                                ? `${team.ownerName}${teamEmails.length > 0 ? ` • ${teamEmails.join(', ')}` : ''}`
+                                : teamEmails.length > 0
+                                  ? teamEmails.join(', ')
+                                  : 'No owner assigned'}
+                            </p>
+                          </div>
+                        </button>
+                        {hasOwnerAssigned ? (
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            disabled={isSavingOwner}
+                            onClick={() => handleRemoveTeamOwner(team)}
+                            className="min-h-[44px] min-w-[44px] sm:min-h-9 sm:min-w-9 text-rose-400 hover:text-rose-300 hover:bg-rose-500/10 shrink-0"
+                            title={`Delete owner role for ${team.name}`}
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </Button>
+                        ) : (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => setSelectedOwnerTeamId(team.id)}
+                            className="min-h-[40px] sm:min-h-0 text-xs shrink-0"
+                          >
+                            Assign
+                          </Button>
+                        )}
+                      </div>
+                    );
+                  })}
                   {unlinkedOwnerRoles.length > 0 && (
                     <div className="pt-3 mt-2 border-t border-white/10 space-y-2">
                       <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">

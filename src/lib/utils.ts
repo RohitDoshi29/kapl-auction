@@ -110,6 +110,63 @@ export function formatMultilineInline(val: unknown): string | undefined {
     .join(' • ');
 }
 
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+export function isValidEmailAddress(email: string): boolean {
+  return EMAIL_PATTERN.test(email.trim());
+}
+
+/**
+ * Parse comma-, semicolon-, or whitespace-separated owner emails into deduplicated lowercase addresses.
+ */
+export function parseOwnerEmails(input: unknown): string[] {
+  const rawList = Array.isArray(input)
+    ? input.flatMap((item) => String(item ?? '').split(/[\s,;]+/))
+    : String(input ?? '').split(/[\s,;]+/);
+
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const raw of rawList) {
+    const clean = raw.trim().toLowerCase();
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    result.push(clean);
+  }
+  return result;
+}
+
+/**
+ * Collect all normalized owner emails from either legacy `owner_email` or multi-email `owner_emails` fields.
+ */
+export function resolveTeamOwnerEmails(
+  team?: {
+    ownerEmails?: string[] | null;
+    owner_emails?: string[] | null;
+    ownerEmail?: string | null;
+    owner_email?: string | null;
+  } | null,
+): string[] {
+  if (!team) return [];
+  return parseOwnerEmails([
+    ...(Array.isArray(team.ownerEmails) ? team.ownerEmails : []),
+    ...(Array.isArray(team.owner_emails) ? team.owner_emails : []),
+    team.ownerEmail || '',
+    team.owner_email || '',
+  ]);
+}
+
+/**
+ * Check whether an email belongs to any assigned owner/co-owner on a team.
+ */
+export function isEmailTeamOwner(
+  team: Parameters<typeof resolveTeamOwnerEmails>[0],
+  email?: string | null,
+): boolean {
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  if (!cleanEmail) return false;
+  return resolveTeamOwnerEmails(team).includes(cleanEmail);
+}
+
 /**
  * Strip `undefined` fields recursively so Firestore never rejects writes.
  */

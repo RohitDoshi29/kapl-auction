@@ -24,7 +24,13 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { AgeGroup, PlayerRecord, PlayerRole } from '@/lib/cricketTypes';
-import { getTournamentPlayerId, inferAgeGroup, stripUndefined } from '@/lib/utils';
+import {
+  getTournamentPlayerId,
+  inferAgeGroup,
+  isEmailTeamOwner,
+  resolveTeamOwnerEmails,
+  stripUndefined,
+} from '@/lib/utils';
 import { saveToPlayerVault } from '@/lib/exportRegistrations';
 
 export interface AuthUser {
@@ -517,7 +523,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
         const metaMap = JSON.parse(localStorage.getItem('kapl_team_metadata') || '{}');
         for (const tId of Object.keys(metaMap)) {
-          if (metaMap[tId]?.ownerEmail && String(metaMap[tId].ownerEmail).toLowerCase().trim() === cleanEmail) {
+          if (isEmailTeamOwner(metaMap[tId], cleanEmail)) {
             return 'owner';
           }
         }
@@ -532,12 +538,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return firestoreRole;
       }
 
-      // Check Firestore teams collection so Team Owner assignments sync across devices
+      // Check Firestore teams collection (both primary owner_email and multi-owner owner_emails)
       if (cleanEmail) {
-        const byEmailSnap = await getDocs(
-          query(collection(firestore, 'teams'), where('owner_email', '==', cleanEmail))
-        );
-        if (!byEmailSnap.empty) return 'owner';
+        const [byEmailSnap, byArraySnap] = await Promise.all([
+          getDocs(query(collection(firestore, 'teams'), where('owner_email', '==', cleanEmail))),
+          getDocs(query(collection(firestore, 'teams'), where('owner_emails', 'array-contains', cleanEmail))),
+        ]);
+        if (!byEmailSnap.empty || !byArraySnap.empty) return 'owner';
       }
       if (isValidUuid(userId)) {
         const byUidSnap = await getDocs(
@@ -1167,10 +1174,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           let metaChanged = false;
           for (const tId of Object.keys(metaMap)) {
             const meta = metaMap[tId];
-            if ((meta?.ownerEmail || '').toLowerCase().trim() === cleanEmail) {
-              metaMap[tId] = { ...meta, ownerName: null, ownerEmail: null, ownerUserId: null };
+            if (isEmailTeamOwner(meta, cleanEmail)) {
+              const remainingEmails = resolveTeamOwnerEmails(meta).filter((em) => em !== cleanEmail);
+              metaMap[tId] = {
+                ...meta,
+                ownerName: remainingEmails.length > 0 ? meta.ownerName : null,
+                ownerEmail: remainingEmails[0] ?? null,
+                ownerEmails: remainingEmails,
+                ownerUserId: remainingEmails.length > 0 ? meta.ownerUserId : null,
+              };
               metaChanged = true;
-              localStorage.removeItem(`kapl_team_meta_${tId}`);
+              if (remainingEmails.length === 0) {
+                localStorage.removeItem(`kapl_team_meta_${tId}`);
+              }
             }
           }
           if (metaChanged) {
@@ -1182,11 +1198,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             if (rawTeams) {
               const parsed = JSON.parse(rawTeams);
               if (Array.isArray(parsed)) {
-                const cleaned = parsed.map((t: any) =>
-                  (t?.ownerEmail || '').toLowerCase().trim() === cleanEmail
-                    ? { ...t, ownerName: undefined, ownerEmail: null, ownerUserId: null }
-                    : t
-                );
+                const cleaned = parsed.map((t: any) => {
+                  if (!isEmailTeamOwner(t, cleanEmail)) return t;
+                  const remainingEmails = resolveTeamOwnerEmails(t).filter((em) => em !== cleanEmail);
+                  return {
+                    ...t,
+                    ownerName: remainingEmails.length > 0 ? t.ownerName : undefined,
+                    ownerEmail: remainingEmails[0] ?? null,
+                    ownerEmails: remainingEmails,
+                    ownerUserId: remainingEmails.length > 0 ? t.ownerUserId : null,
+                  };
+                });
                 localStorage.setItem(`kapl_auction_teams_${tId}`, JSON.stringify(cleaned));
               }
             }

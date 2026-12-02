@@ -150,6 +150,7 @@ export interface Team {
   // Distinct Owner & Captain designations
   ownerName?: string;
   ownerEmail?: string | null;
+  ownerEmails?: string[];
   ownerUserId?: string | null;
   captainName?: string;
   captainPlayerId?: string | null;

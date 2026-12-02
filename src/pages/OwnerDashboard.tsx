@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Users, Wallet, Target, TrendingUp, Crown, BarChart3, Activity, Zap, PieChart, Radio, Sparkles } from 'lucide-react';
 import { toast } from 'sonner';
+import { isEmailTeamOwner } from '@/lib/utils';
 import { SinglePlayerAuctionStage } from '@/components/auction/SinglePlayerAuctionStage';
 import { CategoryPlayerGrid } from '@/components/auction/CategoryPlayerGrid';
 import { OwnerAnalyticsHub } from '@/components/owner/OwnerAnalyticsHub';
@@ -29,6 +30,8 @@ interface TeamData {
   owner_name?: string;
   ownerEmail?: string | null;
   owner_email?: string | null;
+  ownerEmails?: string[];
+  owner_emails?: string[];
   players: any[];
 }
 
@@ -110,9 +113,7 @@ export default function OwnerDashboard() {
 
       let myTeamData: any =
         allTeamsData.find(
-          (t) =>
-            (t.owner_email && String(t.owner_email).toLowerCase().trim() === cleanEmail) ||
-            t.owner_user_id === user.id
+          (t) => isEmailTeamOwner(t, cleanEmail) || t.owner_user_id === user.id
         ) || null;
 
       // If Admin visits without a designated team, inspect the selected or first franchise

@@ -1,6 +1,14 @@
 import { useState, useEffect, useMemo, useRef, lazy, Suspense } from 'react';
 import { AgeGroup, AuctionState, PlayerRecord, Team, PlayerRole } from '@/lib/cricketTypes';
-import { formatAgeGroup, formatPlayerExperience, formatPlayerRole, formatMoney, getPlayerStatusLabel, inferAgeGroup } from '@/lib/utils';
+import {
+  formatAgeGroup,
+  formatPlayerExperience,
+  formatPlayerRole,
+  formatMoney,
+  getPlayerStatusLabel,
+  inferAgeGroup,
+  isEmailTeamOwner,
+} from '@/lib/utils';
 import { useAuth } from '@/contexts/AuthContext';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -142,7 +150,7 @@ export function SinglePlayerAuctionStage({
   // Find user-owned franchise if logged in user is a Team Owner
   const userOwnedTeam = useMemo(() => {
     if (!cleanUserEmail) return null;
-    return (teams || []).find((t) => t.ownerEmail && t.ownerEmail.toLowerCase().trim() === cleanUserEmail) || null;
+    return (teams || []).find((t) => isEmailTeamOwner(t, cleanUserEmail)) || null;
   }, [teams, cleanUserEmail]);
 
   // Selected team for Admin hammer decision
@@ -253,7 +261,7 @@ export function SinglePlayerAuctionStage({
   const keepersCount = squadPlayers.filter((p: any) => p.role === 'wicket_keeper').length;
 
   const isViewerTheOwner = Boolean(
-    inspectedTeam?.ownerEmail && cleanUserEmail && inspectedTeam.ownerEmail.toLowerCase().trim() === cleanUserEmail
+    cleanUserEmail && isEmailTeamOwner(inspectedTeam, cleanUserEmail)
   );
 
   // Upcoming candidates in queue (who are coming next)
@@ -1196,7 +1204,7 @@ export function SinglePlayerAuctionStage({
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           {teams.map((t) => {
             const isCurrentInspected = t.id === inspectedTeam.id;
-            const isUserOwner = Boolean(t.ownerEmail && cleanUserEmail && t.ownerEmail.toLowerCase().trim() === cleanUserEmail);
+            const isUserOwner = Boolean(cleanUserEmail && isEmailTeamOwner(t, cleanUserEmail));
             const tSquadCount = t.players?.length || 0;
             const tRemaining = t.remainingPurse !== undefined && t.remainingPurse !== null
               ? (tSquadCount === 0 ? 10000 : t.remainingPurse)

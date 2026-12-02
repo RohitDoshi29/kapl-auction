@@ -23,7 +23,13 @@ import {
   PlayerRole,
   Team,
 } from '@/lib/cricketTypes';
-import { formatPlayerRole, inferAgeGroup, normalizeOptionalText, stripUndefined } from '@/lib/utils';
+import {
+  formatPlayerRole,
+  inferAgeGroup,
+  normalizeOptionalText,
+  resolveTeamOwnerEmails,
+  stripUndefined,
+} from '@/lib/utils';
 import { useAuth, syncPlayerToAuctionAndTournament } from '@/contexts/AuthContext';
 import { saveToPlayerVault, removePlayerFromLocalStores, clearLocalPlayersForTournament } from '@/lib/exportRegistrations';
 import { toast } from 'sonner';
@@ -487,6 +493,7 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
           const totalSpent = teamPlayers.reduce((sum: number, p: any) => sum + (Number(p.soldPrice) || 0), 0);
           const currentPurse = Math.max(0, initialPurse - totalSpent);
 
+          const resolvedOwnerEmails = resolveTeamOwnerEmails(t);
           return {
             id: t.id,
             name: t.name,
@@ -501,7 +508,8 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
             maxSquadSize: t.max_squad_size || 10,
             captainUserId: t.captain_user_id || meta.captainUserId || null,
             ownerName: t.owner_name ?? undefined,
-            ownerEmail: t.owner_email ?? null,
+            ownerEmail: resolvedOwnerEmails[0] ?? null,
+            ownerEmails: resolvedOwnerEmails,
             ownerUserId: t.owner_user_id ?? null,
             captainName: meta.captainName || t.captain_name || (tournamentId === 'kapl-3-womens' ? DEFAULT_WOMENS_TEAMS : DEFAULT_TEAMS).find(d => d.id === t.id)?.captainName || (teamPlayers[0]?.name || undefined),
             captainPlayerId: meta.captainPlayerId || t.captain_player_id || (tournamentId === 'kapl-3-womens' ? DEFAULT_WOMENS_TEAMS : DEFAULT_TEAMS).find(d => d.id === t.id)?.captainPlayerId || (teamPlayers[0]?.id || null),
@@ -541,6 +549,10 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
           const totalSpent = teamPlayers.reduce((sum: number, p: any) => sum + (Number(p.soldPrice) || 0), 0);
           const currentPurse = Math.max(0, initialPurse - totalSpent);
 
+          const resolvedFallbackEmails = resolveTeamOwnerEmails({
+            ownerEmails: 'ownerEmails' in meta ? meta.ownerEmails : t.ownerEmails,
+            ownerEmail: 'ownerEmail' in meta ? meta.ownerEmail : t.ownerEmail,
+          });
           return {
             ...t,
             initialPurse,
@@ -548,7 +560,8 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
             players: teamPlayers,
             playerCount: teamPlayers.length,
             ownerName: 'ownerName' in meta ? (meta.ownerName ?? undefined) : t.ownerName,
-            ownerEmail: 'ownerEmail' in meta ? (meta.ownerEmail ?? null) : (t.ownerEmail ?? null),
+            ownerEmail: resolvedFallbackEmails[0] ?? null,
+            ownerEmails: resolvedFallbackEmails,
             ownerUserId: 'ownerUserId' in meta ? (meta.ownerUserId ?? null) : t.ownerUserId,
             captainName: meta.captainName || t.captainName || (teamPlayers[0]?.name || undefined),
             captainPlayerId: meta.captainPlayerId || t.captainPlayerId || (teamPlayers[0]?.id || null),
