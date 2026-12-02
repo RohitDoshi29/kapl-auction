@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { PlayerRecord } from '@/lib/cricketTypes';
 
+export const QUICK_BID_INCREMENTS = [10, 20, 50, 100, 250] as const;
+
 interface UseLiveBidSyncOptions {
   player: PlayerRecord | null;
   syncedCurrentBid?: number;

@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo, lazy, Suspense } from 'react';
 import { AgeGroup, PlayerRecord, Team, PlayerRole } from '@/lib/cricketTypes';
 import { formatAgeGroup, formatPlayerExperience, formatPlayerRole, formatMoney, getPlayerStatusLabel, inferAgeGroup } from '@/lib/utils';
 import { AUCTION_CATEGORIES, AuctionSaleLog } from '@/hooks/useAuction';
-import { useLiveBidSync } from '@/hooks/useLiveBidSync';
+import { QUICK_BID_INCREMENTS, useLiveBidSync } from '@/hooks/useLiveBidSync';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -490,7 +490,7 @@ export function AdminAuctionDesk({
                       <Input
                         type="number"
                         min={currentPlayer.basePrice}
-                        step={50}
+                        step={10}
                         value={soldPrice || ''}
                         onChange={(e) => handleInputChange(e.target.value)}
                         onBlur={commitInput}
@@ -517,7 +517,7 @@ export function AdminAuctionDesk({
                   {/* Quick Increment Buttons */}
                   <div className="flex flex-wrap items-center gap-1.5 mt-2">
                     <span className="text-[11px] text-muted-foreground mr-1">Quick Add:</span>
-                    {[50, 100, 250, 500, 1000].map((inc) => (
+                    {QUICK_BID_INCREMENTS.map((inc) => (
                       <button
                         key={inc}
                         type="button"

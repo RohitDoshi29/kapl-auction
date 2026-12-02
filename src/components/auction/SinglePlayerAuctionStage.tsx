@@ -43,7 +43,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { AuctionSaleLog } from '@/hooks/useAuction';
-import { useLiveBidSync } from '@/hooks/useLiveBidSync';
+import { QUICK_BID_INCREMENTS, useLiveBidSync } from '@/hooks/useLiveBidSync';
 import { BigScreenTvStage } from '@/components/auction/BigScreenTvStage';
 import { PlayerHighlights } from '@/components/auction/PlayerHighlights';
 const AddPlayerModal = lazy(() => import('@/components/auction/AddPlayerModal'));
@@ -770,7 +770,7 @@ export function SinglePlayerAuctionStage({
                             }}
                             className="pl-8 text-lg font-black tracking-tight h-11 bg-white/[0.03] border-white/10 rounded-xl"
                             min={player.basePrice}
-                            step={50}
+                            step={10}
                           />
                         </div>
                         <Button
@@ -787,7 +787,7 @@ export function SinglePlayerAuctionStage({
 
                       {/* Quick Increments */}
                       <div className="grid grid-cols-5 sm:flex sm:flex-wrap gap-1.5">
-                        {[50, 100, 250, 500, 1000].map((inc) => (
+                        {QUICK_BID_INCREMENTS.map((inc) => (
                           <Button
                             key={inc}
                             type="button"
