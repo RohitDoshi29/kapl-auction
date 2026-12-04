@@ -49,6 +49,8 @@ export interface TeamData {
   owner_name?: string;
   ownerEmail?: string | null;
   owner_email?: string | null;
+  ownerEmails?: string[];
+  owner_emails?: string[];
   players: any[];
 }
 
@@ -70,11 +72,11 @@ interface OwnerAnalyticsHubProps {
 }
 
 const ROLE_COLORS: Record<string, string> = {
-  batter: '#38bdf8', // sky-400
-  bowler: '#34d399', // emerald-400
-  all_rounder: '#c084fc', // purple-400
-  wicket_keeper: '#facc15', // yellow-400
-  unspent: '#10b981', // green-500
+  batter: '#38bdf8',
+  bowler: '#34d399',
+  all_rounder: '#c084fc',
+  wicket_keeper: '#facc15',
+  unspent: '#10b981',
 };
 
 export function OwnerAnalyticsHub({ myTeam, otherTeams, playerPool = [] }: OwnerAnalyticsHubProps) {

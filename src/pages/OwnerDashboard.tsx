@@ -100,7 +100,7 @@ export default function OwnerDashboard() {
 
       setAvailableTeams(allTeamsData);
 
-      // Fetch all tournament players once from Firebase (replaces per-team Supabase queries)
+      // Fetch all tournament players once from Firebase
       let firestorePlayers: any[] = [];
       try {
         const playersSnapshot = await getDocs(
@@ -234,9 +234,9 @@ export default function OwnerDashboard() {
     <div className="min-h-screen bg-background">
       <Header />
 
-      <main className="container mx-auto px-4 py-8 space-y-6">
+      <main className="container-page py-6 md:py-8 space-y-6">
         {/* Header */}
-        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border border-white/[0.08] bg-card/85 backdrop-blur-xl rounded-2xl p-5 shadow-xl">
+        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border border-white/[0.08] bg-card/85 backdrop-blur-xl rounded-2xl sm:rounded-3xl p-5 shadow-xl">
           <div className="flex items-center gap-3">
             <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-amber-500/20 to-yellow-500/15 border border-amber-500/30 flex items-center justify-center shrink-0">
               <Crown className="w-6 h-6 text-amber-400" />
@@ -261,7 +261,7 @@ export default function OwnerDashboard() {
                 <select
                   value={myTeam?.id || ''}
                   onChange={(e) => setSelectedAdminTeamId(e.target.value)}
-                  className="bg-transparent text-xs font-bold text-foreground focus:outline-none cursor-pointer"
+                  className="bg-transparent text-xs font-bold text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
                 >
                   {availableTeams.map((t) => (
                     <option key={t.id} value={t.id} className="bg-slate-900 text-foreground">
@@ -324,7 +324,7 @@ export default function OwnerDashboard() {
             </TabsList>
 
             {/* 0. ANALYTICS & SPIDER GRAPHS TAB */}
-            <TabsContent value="analytics" className="space-y-6">
+            <TabsContent value="analytics" className="space-y-6 animate-fade-in">
               <OwnerAnalyticsHub
                 myTeam={myTeam}
                 otherTeams={otherTeams}
@@ -333,7 +333,7 @@ export default function OwnerDashboard() {
             </TabsContent>
 
             {/* 1. SPOTLIGHT / LIVE AUCTION STAGE TAB (Read-only live broadcast for Franchise Owner) */}
-            <TabsContent value="spotlight" className="space-y-6">
+            <TabsContent value="spotlight" className="space-y-6 animate-fade-in">
               {currentPlayer ? (
                 <SinglePlayerAuctionStage
                   player={currentPlayer}
@@ -361,7 +361,7 @@ export default function OwnerDashboard() {
             </TabsContent>
 
             {/* 2. PLAYERS / CATEGORIES POOL TAB */}
-            <TabsContent value="players" className="space-y-6">
+            <TabsContent value="players" className="space-y-6 animate-fade-in">
               <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 border border-white/10 bg-card/85 p-4 rounded-2xl">
                 <div className="flex items-center gap-3">
                   <div className="w-10 h-10 rounded-xl bg-purple-500/20 flex items-center justify-center">
@@ -393,7 +393,7 @@ export default function OwnerDashboard() {
             </TabsContent>
 
             {/* 3. MY TEAM FRANCHISE SQUAD TAB */}
-            <TabsContent value="my-team" className="space-y-6">
+            <TabsContent value="my-team" className="space-y-6 animate-fade-in">
               {/* My Team Header Card */}
               <Card className="border-amber-500/20 bg-gradient-to-br from-amber-500/10 to-transparent">
                 <CardHeader>
@@ -469,9 +469,9 @@ export default function OwnerDashboard() {
                     <div className="text-3xl font-bold">
                       {Math.round((myStats.totalValue / myTeamInitialPurse) * 100)}%
                     </div>
-                    <div className="w-full bg-white/10 rounded-full h-2 mt-3">
+                    <div className="w-full bg-white/10 rounded-full h-2.5 mt-3">
                       <div
-                        className="bg-amber-500 h-2 rounded-full transition-all"
+                        className="bg-amber-500 h-2.5 rounded-full transition-all duration-normal ease-spring"
                         style={{
                           width: `${Math.min((myStats.totalValue / myTeamInitialPurse) * 100, 100)}%`,
                         }}
@@ -583,7 +583,7 @@ export default function OwnerDashboard() {
             </TabsContent>
 
             {/* 4. COMPETITORS ANALYSIS TAB */}
-            <TabsContent value="competition" className="space-y-6">
+            <TabsContent value="competition" className="space-y-6 animate-fade-in">
               <Card>
                 <CardHeader>
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">

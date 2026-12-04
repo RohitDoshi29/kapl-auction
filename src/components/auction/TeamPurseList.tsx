@@ -13,7 +13,7 @@ interface TeamPurseListProps {
 
 export function TeamPurseList({ teams, playerPool }: TeamPurseListProps) {
   return (
-    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
       {teams.map((team) => {
         const teamPlayers = playerPool.filter((p) => p.teamId === team.id && p.auctionStatus === 'sold');
         const teamInitial = team.initialPurse || 10000;
@@ -24,11 +24,11 @@ export function TeamPurseList({ teams, playerPool }: TeamPurseListProps) {
         const maxSquad = team.maxSquadSize || 10;
 
         return (
-          <Card key={team.id} className="overflow-hidden border hover:border-primary/40 transition-colors shadow-sm">
-            <CardHeader className="p-3 pb-2.5 bg-muted/40 border-b space-y-1.5">
+          <Card key={team.id} className="overflow-hidden border hover:border-primary/40 transition-colors shadow-sm card-hover-lift">
+            <CardHeader className="p-4 pb-3 bg-muted/40 border-b space-y-2">
               <div className="flex items-center justify-between gap-2 min-w-0">
                 <div className="min-w-0 flex-1">
-                  <TeamBadge team={team} size="sm" showName={true} />
+                  <TeamBadge team={team} size="md" showName={true} />
                 </div>
                 <Badge variant="outline" className="text-[11px] font-semibold shrink-0">
                   Grp {team.group}
@@ -69,7 +69,7 @@ export function TeamPurseList({ teams, playerPool }: TeamPurseListProps) {
                   </span>
                   <span className="font-extrabold text-foreground">{formatMoney(teamRemaining)}</span>
                 </div>
-                <Progress value={pursePercentage} className="h-2" />
+                <Progress value={pursePercentage} className="h-2.5" />
                 <div className="flex justify-between text-[10px] text-muted-foreground mt-1">
                   <span>Spent: {formatMoney(spent)}</span>
                   <span>Total: {formatMoney(teamInitial)}</span>
@@ -87,7 +87,7 @@ export function TeamPurseList({ teams, playerPool }: TeamPurseListProps) {
               </div>
 
               {/* Acquired Players Mini-List */}
-              <div className="space-y-1 pt-1 max-h-36 overflow-y-auto scrollbar-hide">
+              <div className="space-y-1 pt-1 max-h-40 overflow-y-auto scrollbar-hide">
                 {teamPlayers.length === 0 ? (
                   <p className="text-[11px] text-muted-foreground italic text-center py-2">
                     No players signed yet
@@ -96,9 +96,9 @@ export function TeamPurseList({ teams, playerPool }: TeamPurseListProps) {
                   teamPlayers.map((p) => (
                     <div
                       key={p.id}
-                      className="flex items-center justify-between text-[11px] bg-muted/50 rounded-lg px-2 py-1"
+                      className="flex items-center justify-between text-[11px] bg-muted/50 rounded-lg px-2 py-1.5"
                     >
-                      <span className="font-medium truncate max-w-[110px]">{p.name}</span>
+                      <span className="font-medium truncate max-w-[120px]">{p.name}</span>
                       <span className="text-primary font-bold">{formatMoney(p.soldPrice || p.basePrice)}</span>
                     </div>
                   ))
@@ -111,4 +111,3 @@ export function TeamPurseList({ teams, playerPool }: TeamPurseListProps) {
     </div>
   );
 }
-

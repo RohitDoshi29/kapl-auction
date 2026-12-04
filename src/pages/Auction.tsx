@@ -109,7 +109,7 @@ export default function Auction() {
 
       <Header />
 
-      <main className="relative z-10 container mx-auto px-3 sm:px-4 py-3 sm:py-4 md:py-6 space-y-4 md:space-y-6">
+      <main className="relative z-10 container-page py-3 sm:py-4 md:py-6 space-y-4 md:space-y-6">
         {/* Tournament Switcher & Live Status Header */}
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 border border-white/[0.08] bg-card/85 backdrop-blur-xl rounded-2xl sm:rounded-3xl p-3.5 sm:p-4 md:p-5 shadow-xl shadow-black/20">
           <div className="flex items-center gap-3 min-w-0">
@@ -280,7 +280,7 @@ export default function Auction() {
           </TabsList>
 
           {/* TAB 1: Single Player Spotlight Stage */}
-          <TabsContent value="spotlight" className="space-y-6">
+          <TabsContent value="spotlight" className="space-y-6 animate-fade-in">
             <SinglePlayerAuctionStage
               player={currentPlayer}
               playerPool={playerPool}
@@ -327,7 +327,7 @@ export default function Auction() {
           </TabsContent>
 
           {/* TAB 2: Full Category-Wise Players Display */}
-          <TabsContent value="categories" className="space-y-4">
+          <TabsContent value="categories" className="space-y-4 animate-fade-in">
             <CategoryPlayerGrid
               players={playerPool}
               teams={teams}
@@ -345,13 +345,13 @@ export default function Auction() {
           </TabsContent>
 
           {/* TAB 3: Team Purses & Quotas */}
-          <TabsContent value="teams">
+          <TabsContent value="teams" className="animate-fade-in">
             <TeamPurseList teams={teams} playerPool={playerPool} />
           </TabsContent>
 
           {/* TAB 4: Admin Auction Desk (Set Auction Player-by-Player) */}
           {isAdmin && (
-            <TabsContent value="admin" className="space-y-6">
+            <TabsContent value="admin" className="space-y-6 animate-fade-in">
               <AdminAuctionDesk
                 playerPool={playerPool}
                 teams={teams}
