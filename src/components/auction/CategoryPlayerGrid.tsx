@@ -100,7 +100,7 @@ export function CategoryPlayerGrid({
 
   return (
     <div className="space-y-4">
-      {/* Category Selection Cards */}
+      {/* Category Selection Cards (All 80, Batters 25, Bowlers 25, All-Rounders 20, Keepers 10) */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
         {AUCTION_CATEGORIES.map((cat) => {
           const catPlayers = cat.id === 'all' ? (players || []) : (players || []).filter((p) => p.role === cat.id);

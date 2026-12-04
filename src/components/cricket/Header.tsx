@@ -54,6 +54,7 @@ export function Header({ className }: { className?: string }) {
       toast.error('Failed to sign out');
     } else {
       toast.success('Signed out successfully');
+      // Redirect to auction page after sign out
       navigate('/');
     }
   };

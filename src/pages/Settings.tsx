@@ -757,7 +757,7 @@ export default function Settings() {
     return (
       <div className="min-h-screen bg-background">
         <Header />
-        <main className="container-page py-12 max-w-lg">
+        <main className="container mx-auto px-4 py-12 max-w-lg">
           <Card className="border-amber-500/30 bg-card/90 backdrop-blur-xl shadow-2xl">
             <CardHeader className="text-center space-y-2">
               <div className="mx-auto w-12 h-12 rounded-2xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center">
@@ -793,7 +793,7 @@ export default function Settings() {
     <div className="min-h-screen bg-background pb-10">
       <Header />
 
-      <main className="container-page py-4 md:py-6 max-w-5xl space-y-5">
+      <main className="container mx-auto px-3 sm:px-4 py-4 md:py-6 max-w-5xl space-y-5">
         {/* Page Header */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border border-white/[0.08] bg-card/85 backdrop-blur-xl rounded-2xl sm:rounded-3xl p-4 sm:p-5 shadow-xl shadow-black/20">
           <div className="flex items-center gap-3">
@@ -857,7 +857,7 @@ export default function Settings() {
           </TabsList>
 
           {/* TAB 1: CO-ADMIN & ACCESS ROLES */}
-          <TabsContent value="roles" className="space-y-4 animate-fade-in">
+          <TabsContent value="roles" className="space-y-4">
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
               <Card className="border-white/10 bg-card/85">
                 <CardHeader>
@@ -1027,7 +1027,7 @@ export default function Settings() {
           </TabsContent>
 
           {/* TAB 2: TEAM OWNER ROLE */}
-          <TabsContent value="owners" className="space-y-4 animate-fade-in">
+          <TabsContent value="owners" className="space-y-4">
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
               <Card className="border-white/10 bg-card/85">
                 <CardHeader>
@@ -1175,8 +1175,8 @@ export default function Settings() {
                         {isSavingOwner
                           ? 'Saving Team Owner...'
                           : draftOwnerEmails.length > 1
-                          ? `Save ${draftOwnerEmails.length} Team Owners`
-                          : 'Save Team Owner'}
+                            ? `Save ${draftOwnerEmails.length} Team Owners`
+                            : 'Save Team Owner'}
                       </Button>
                       {selectedOwnerTeam &&
                         (resolveTeamOwnerEmails(selectedOwnerTeam).length > 0 ||
@@ -1240,8 +1240,8 @@ export default function Settings() {
                               {team.ownerName
                                 ? `${team.ownerName}${teamEmails.length > 0 ? ` • ${teamEmails.join(', ')}` : ''}`
                                 : teamEmails.length > 0
-                                ? teamEmails.join(', ')
-                                : 'No owner assigned'}
+                                  ? teamEmails.join(', ')
+                                  : 'No owner assigned'}
                             </p>
                           </div>
                         </button>
@@ -1305,7 +1305,7 @@ export default function Settings() {
           </TabsContent>
 
           {/* TAB 3: BASIC SETTINGS FOR USER & ALL */}
-          <TabsContent value="basic" className="space-y-4 animate-fade-in">
+          <TabsContent value="basic" className="space-y-4">
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
               {/* Personal User Settings */}
               <Card className="border-white/10 bg-card/85">

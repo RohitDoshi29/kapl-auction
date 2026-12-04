@@ -207,7 +207,7 @@ export default function Auth() {
       <div className="absolute bottom-1/4 -right-20 w-96 h-96 bg-emerald-500/10 rounded-full blur-3xl pointer-events-none" />
 
       <div className="w-full max-w-md relative z-10 space-y-4">
-        <Card className="w-full shadow-2xl border border-white/[0.1] backdrop-blur-2xl bg-card/90 relative z-10 rounded-3xl transition-all duration-normal">
+        <Card className="w-full shadow-2xl border border-white/[0.1] backdrop-blur-2xl bg-card/90 relative z-10 rounded-3xl transition-all duration-300">
           <CardHeader className="text-center space-y-2 pb-4">
             <div className="mx-auto w-16 h-16 rounded-3xl bg-gradient-to-tr from-amber-400 via-amber-500 to-yellow-400 flex items-center justify-center shadow-lg shadow-amber-500/30 text-black">
               <Gavel className="w-8 h-8 text-black" />
@@ -407,3 +407,5 @@ export default function Auth() {
     </div>
   );
 }
+
+
