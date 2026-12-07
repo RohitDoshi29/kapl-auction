@@ -170,6 +170,7 @@ export interface Team {
   marqueePlayerName?: string | null;
   teamAuctionStatus?: TeamAuctionStatus;
   teamSoldPrice?: number | null;
+  teamLastBid?: number | null;
   teamAuctionRound?: number;
 }
 

@@ -70,7 +70,7 @@ interface TeamAuctionStageProps {
   onSyncTeamLiveBid?: (amount: number, expectedTeamId?: string) => Promise<void> | void;
   onUpdateTeamBasePrice?: (basePrice: number) => Promise<void> | void;
   onDecideTeamSold?: (teamId: string, ownerName: string, soldPrice: number) => Promise<void> | void;
-  onDecideTeamUnsold?: (teamId: string) => Promise<void> | void;
+  onDecideTeamUnsold?: (teamId: string, currentBid?: number) => Promise<void> | void;
   onRevertTeamStatus?: (teamId: string) => Promise<void> | void;
   onStartNextRound?: () => Promise<void> | void;
   onResetTeamAuction?: () => Promise<void> | void;
@@ -163,6 +163,8 @@ export function TeamAuctionStage({
     }
   };
 
+  const effectiveLotFloorBid = Math.max(teamBasePrice, Number(currentTeam?.teamLastBid ?? 0));
+
   const {
     bidAmount,
     incrementBid,
@@ -172,7 +174,7 @@ export function TeamAuctionStage({
     cancelPendingSync,
   } = useTeamBidSync({
     team: currentTeam,
-    basePrice: teamBasePrice,
+    basePrice: effectiveLotFloorBid,
     syncedCurrentBid: currentTeamBid,
     activeStateTeamId,
     onSyncLiveBid: onSyncTeamLiveBid,
@@ -197,21 +199,24 @@ export function TeamAuctionStage({
   const isAllTeamsSold = stats.total > 0 && stats.sold === stats.total;
   const remainingTeamsMissingOwner = stats.total - stats.sold;
 
+  const hasCarriedBid = Boolean(currentTeam?.teamLastBid && currentTeam.teamLastBid > teamBasePrice);
+
   const isLiveBidding = Boolean(
     currentTeam &&
       !isTeamSold &&
       !isTeamUnsold &&
-      typeof currentTeamBid === 'number' &&
-      activeStateTeamId === currentTeam.id &&
-      (teamBidStatus === 'bidding' || currentTeamBid > teamBasePrice),
+      (hasCarriedBid ||
+        (typeof currentTeamBid === 'number' &&
+          activeStateTeamId === currentTeam.id &&
+          (teamBidStatus === 'bidding' || currentTeamBid > teamBasePrice))),
   );
 
   const displayedBid =
     isTeamSold
       ? (currentTeam?.teamSoldPrice ?? bidAmount)
       : activeStateTeamId === currentTeam?.id && typeof currentTeamBid === 'number' && currentTeamBid > 0
-        ? Math.max(teamBasePrice, currentTeamBid)
-        : teamBasePrice;
+        ? Math.max(effectiveLotFloorBid, currentTeamBid)
+        : effectiveLotFloorBid;
 
   const handleApplyBasePrice = async () => {
     const parsed = Math.round(Number(basePriceDraft) || 0);
@@ -252,7 +257,7 @@ export function TeamAuctionStage({
     cancelPendingSync();
     setIsSubmitting(true);
     try {
-      await onDecideTeamUnsold?.(currentTeam.id);
+      await onDecideTeamUnsold?.(currentTeam.id, bidAmount);
     } finally {
       setIsSubmitting(false);
     }
@@ -589,17 +594,23 @@ export function TeamAuctionStage({
               <div className="rounded-2xl border-2 border-amber-500/45 bg-slate-950/80 p-4 flex flex-col sm:flex-row items-center justify-between gap-3">
                 <div className="text-center sm:text-left">
                   <span className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground block">
-                    Team Base Price
+                    {hasCarriedBid ? 'Base / Carried Floor' : 'Team Base Price'}
                   </span>
                   <span className="text-lg font-mono font-black text-slate-200">
-                    {formatMoney(teamBasePrice)}
+                    {hasCarriedBid
+                      ? `${formatMoney(teamBasePrice)} / ${formatMoney(effectiveLotFloorBid)}`
+                      : formatMoney(teamBasePrice)}
                   </span>
                 </div>
 
                 <div className="text-center sm:text-right">
                   <span className="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-widest text-amber-300">
                     {isLiveBidding && <span className="w-2 h-2 rounded-full bg-red-500 animate-ping" />}
-                    {isTeamSold ? 'FINAL FRANCHISE BID' : isLiveBidding ? 'LIVE TEAM BID' : 'OPENING RESERVE BID'}
+                    {isTeamSold
+                      ? 'FINAL FRANCHISE BID'
+                      : isLiveBidding
+                        ? (hasCarriedBid ? 'CARRIED / LIVE TEAM BID' : 'LIVE TEAM BID')
+                        : 'OPENING RESERVE BID'}
                   </span>
                   <span className="block text-3xl sm:text-4xl font-mono font-black text-amber-400">
                     {formatMoney(displayedBid)}
@@ -653,7 +664,7 @@ export function TeamAuctionStage({
                           onClick={resetToBasePrice}
                           className="h-11 px-3 text-xs font-bold shrink-0"
                         >
-                          Reset Base
+                          {hasCarriedBid ? 'Reset Floor' : 'Reset Base'}
                         </Button>
                       </div>
 
@@ -749,7 +760,9 @@ export function TeamAuctionStage({
                           </div>
                         </div>
                         <span className="text-xs font-mono font-bold text-amber-400 shrink-0">
-                          {sold && t.teamSoldPrice ? formatMoney(t.teamSoldPrice) : formatMoney(teamBasePrice)}
+                          {sold && t.teamSoldPrice
+                            ? formatMoney(t.teamSoldPrice)
+                            : formatMoney(Math.max(teamBasePrice, Number(t.teamLastBid ?? 0)))}
                         </span>
                       </div>
                     );
@@ -829,8 +842,10 @@ export function TeamAuctionStage({
                       {isSold
                         ? `👑 Owner: ${team.ownerName} (${formatMoney(team.teamSoldPrice ?? teamBasePrice)})`
                         : isUnsold
-                          ? `⏭️ Passed -> Round #${teamAuctionRound + 1}`
-                          : `Player Purse Ready: ${formatMoney(team.remainingPurse ?? 10000)}`}
+                          ? `⏭️ Passed @ ${formatMoney(Math.max(teamBasePrice, Number(team.teamLastBid ?? 0)))} -> Round #${teamAuctionRound + 1}`
+                          : team.teamLastBid && team.teamLastBid > teamBasePrice
+                            ? `🔥 Carried Bid: ${formatMoney(team.teamLastBid)}`
+                            : `Player Purse Ready: ${formatMoney(team.remainingPurse ?? 10000)}`}
                     </p>
                   </div>
                 </button>

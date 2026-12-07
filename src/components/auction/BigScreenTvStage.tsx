@@ -160,17 +160,19 @@ export function BigScreenTvStage({
     activeTeam && (activeTeam.teamAuctionStatus === 'sold' || activeTeam.ownerName),
   );
   const isTeamLotUnsold = Boolean(activeTeam && activeTeam.teamAuctionStatus === 'unsold');
+  const activeTeamFloorBid = Math.max(teamBasePrice, Number(activeTeam?.teamLastBid ?? 0));
   const liveTeamBidAmount =
     typeof currentTeamBid === 'number' && currentTeamBid > 0
-      ? Math.max(teamBasePrice, currentTeamBid)
-      : teamBasePrice;
+      ? Math.max(activeTeamFloorBid, currentTeamBid)
+      : activeTeamFloorBid;
   const isTeamLiveBidding = Boolean(
     activeTeam &&
       !isTeamLotSold &&
       !isTeamLotUnsold &&
-      typeof currentTeamBid === 'number' &&
-      currentTeamBid > 0 &&
-      (teamBidStatus === 'bidding' || currentTeamBid > teamBasePrice),
+      (liveTeamBidAmount > teamBasePrice ||
+        (typeof currentTeamBid === 'number' &&
+          currentTeamBid > 0 &&
+          (teamBidStatus === 'bidding' || currentTeamBid > teamBasePrice))),
   );
 
   const teamStats = useMemo(() => {
@@ -229,7 +231,7 @@ export function BigScreenTvStage({
           events.push({
             id: `team-unsold-${t.id}`,
             tone: 'unsold',
-            text: `PASSED TO ROUND #${teamAuctionRound + 1}: ${t.name}`,
+            text: `PASSED TO ROUND #${teamAuctionRound + 1}: ${t.name} (Bid ${formatMoney(Math.max(teamBasePrice, Number(t.teamLastBid ?? 0)))})`,
           });
         }
       }
@@ -915,12 +917,14 @@ export function BigScreenTvStage({
                             {tSold
                               ? `👑 ${t.ownerName}`
                               : tUnsold
-                                ? '⏭️ Next Round'
+                                ? `⏭️ Next Round`
                                 : `⭐ ${marquee?.name || 'Franchise Lot'}`}
                           </p>
                         </div>
                         <span className="text-xs font-mono font-black text-amber-400 shrink-0">
-                          {tSold && t.teamSoldPrice ? formatMoney(t.teamSoldPrice) : formatMoney(teamBasePrice)}
+                          {tSold && t.teamSoldPrice
+                            ? formatMoney(t.teamSoldPrice)
+                            : formatMoney(Math.max(teamBasePrice, Number(t.teamLastBid ?? 0)))}
                         </span>
                       </div>
                     );
