@@ -96,10 +96,15 @@ export function TeamPurseList({ teams, playerPool }: TeamPurseListProps) {
                   teamPlayers.map((p) => (
                     <div
                       key={p.id}
-                      className="flex items-center justify-between text-[11px] bg-muted/50 rounded-lg px-2 py-1"
+                      className="flex items-center justify-between gap-2 text-[11px] bg-muted/50 rounded-lg px-2 py-1"
                     >
-                      <span className="font-medium truncate max-w-[110px]">{p.name}</span>
-                      <span className="text-primary font-bold">{formatMoney(p.soldPrice || p.basePrice)}</span>
+                      <span className="font-medium truncate min-w-0 flex items-center gap-1">
+                        {(p.isMarquee || p.id === team.marqueePlayerId) && (
+                          <span className="text-amber-400 shrink-0" title="Marquee Player">⭐</span>
+                        )}
+                        <span className="truncate">{p.name}</span>
+                      </span>
+                      <span className="text-primary font-bold shrink-0">{formatMoney(p.soldPrice ?? p.basePrice)}</span>
                     </div>
                   ))
                 )}

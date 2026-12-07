@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode, type RefObject } from 'react';
-import { AgeGroup, AuctionState, PlayerRecord, PlayerRole, Team } from '@/lib/cricketTypes';
+import { AgeGroup, AuctionPhase, AuctionState, PlayerRecord, PlayerRole, Team } from '@/lib/cricketTypes';
 import {
   formatAgeGroup,
   formatMoney,
@@ -8,6 +8,7 @@ import {
   formatPlayerRole,
   getPlayerStatusLabel,
   inferAgeGroup,
+  resolveTeamMarqueePlayer,
 } from '@/lib/utils';
 import { AuctionSaleLog } from '@/hooks/useAuction';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
@@ -19,6 +20,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  Crown,
   Maximize2,
   Minimize2,
   Pause,
@@ -36,7 +38,7 @@ interface BigScreenTvStageProps {
   onClose: () => void;
   isTvFullscreen: boolean;
   onToggleFullscreen: () => void;
-  player: PlayerRecord;
+  player: PlayerRecord | null;
   playerPool: PlayerRecord[];
   teams: Team[];
   tournamentId: string;
@@ -44,6 +46,12 @@ interface BigScreenTvStageProps {
   selectedAgeGroup?: AgeGroup | 'all';
   currentBid?: number;
   auctionStatus?: AuctionState['status'];
+  auctionPhase?: AuctionPhase;
+  currentTeam?: Team | null;
+  teamBasePrice?: number;
+  teamAuctionRound?: number;
+  currentTeamBid?: number;
+  teamBidStatus?: AuctionState['teamBidStatus'];
   isAdmin?: boolean;
   onPrev?: () => void;
   onNext?: () => void;
@@ -78,6 +86,12 @@ export function BigScreenTvStage({
   selectedAgeGroup = 'all',
   currentBid,
   auctionStatus,
+  auctionPhase = 'player',
+  currentTeam = null,
+  teamBasePrice = 1000,
+  teamAuctionRound = 1,
+  currentTeamBid,
+  teamBidStatus,
   isAdmin = false,
   onPrev,
   onNext,
@@ -113,22 +127,58 @@ export function BigScreenTvStage({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, isAdmin, onPrev, onNext]);
 
-  const isSold = player.auctionStatus === 'sold';
-  const isUnsold = player.auctionStatus === 'unsold';
+  const isTeamPhase = auctionPhase === 'team';
+  const activeTeam = useMemo(
+    () => currentTeam || teams[0] || null,
+    [currentTeam, teams],
+  );
+  const activeMarquee = useMemo(
+    () => resolveTeamMarqueePlayer(activeTeam, playerPool),
+    [activeTeam, playerPool],
+  );
+
+  const isSold = player?.auctionStatus === 'sold';
+  const isUnsold = player?.auctionStatus === 'unsold';
+  const playerBasePrice = player?.basePrice || 100;
   const liveBidAmount =
     typeof currentBid === 'number' && currentBid > 0
-      ? Math.max(player.basePrice, currentBid)
-      : player.basePrice;
+      ? Math.max(playerBasePrice, currentBid)
+      : playerBasePrice;
   const isLiveBidding =
+    Boolean(player) &&
     !isSold &&
     !isUnsold &&
     typeof currentBid === 'number' &&
     currentBid > 0 &&
-    (auctionStatus === 'bidding' || auctionStatus === 'fair_warning' || currentBid > player.basePrice);
+    (auctionStatus === 'bidding' || auctionStatus === 'fair_warning' || currentBid > playerBasePrice);
   const assignedTeam = useMemo(
-    () => (teams || []).find((t) => t.id === player.teamId) || null,
-    [teams, player.teamId],
+    () => (player?.teamId ? (teams || []).find((t) => t.id === player.teamId) || null : null),
+    [teams, player?.teamId],
   );
+
+  const isTeamLotSold = Boolean(
+    activeTeam && (activeTeam.teamAuctionStatus === 'sold' || activeTeam.ownerName),
+  );
+  const isTeamLotUnsold = Boolean(activeTeam && activeTeam.teamAuctionStatus === 'unsold');
+  const liveTeamBidAmount =
+    typeof currentTeamBid === 'number' && currentTeamBid > 0
+      ? Math.max(teamBasePrice, currentTeamBid)
+      : teamBasePrice;
+  const isTeamLiveBidding = Boolean(
+    activeTeam &&
+      !isTeamLotSold &&
+      !isTeamLotUnsold &&
+      typeof currentTeamBid === 'number' &&
+      currentTeamBid > 0 &&
+      (teamBidStatus === 'bidding' || currentTeamBid > teamBasePrice),
+  );
+
+  const teamStats = useMemo(() => {
+    const total = teams.length;
+    const sold = teams.filter((t) => t.teamAuctionStatus === 'sold' || Boolean(t.ownerName)).length;
+    const unsold = teams.filter((t) => t.teamAuctionStatus === 'unsold').length;
+    return { total, sold, pending: Math.max(0, total - sold), unsold };
+  }, [teams]);
 
   const { soldCount, pendingCount, totalPlayers } = useMemo(() => {
     const total = playerPool.length;
@@ -143,6 +193,7 @@ export function BigScreenTvStage({
 
   // Sync queue with active round category & age group while keeping spotlighted player highlighted at #1
   const auctionQueue = useMemo(() => {
+    if (!player) return [];
     const pendingOthers = playerPool.filter(
       (item) =>
         item.auctionStatus === 'pending' &&
@@ -159,11 +210,44 @@ export function BigScreenTvStage({
   const tickerItems = useMemo(() => {
     const events: Array<{ id: string; tone: 'sold' | 'unsold' | 'live' | 'info'; text: string }> = [];
 
-    events.push({
-      id: `stage-${player.id}`,
-      tone: 'live',
-      text: `ON STAGE: ${player.name} (${formatPlayerRole(player.role)}) • Base Price ${formatMoney(player.basePrice)}`,
-    });
+    if (isTeamPhase) {
+      if (activeTeam) {
+        events.push({
+          id: `team-stage-${activeTeam.id}`,
+          tone: 'live',
+          text: `ROUND #${teamAuctionRound} • ON STAGE: ${activeTeam.name}${activeMarquee ? ` (Marquee: ${activeMarquee.name})` : ''} • Base ${formatMoney(teamBasePrice)}`,
+        });
+      }
+      for (const t of teams) {
+        if (t.teamAuctionStatus === 'sold' || t.ownerName) {
+          events.push({
+            id: `team-sold-${t.id}`,
+            tone: 'sold',
+            text: `FRANCHISE SOLD: ${t.name} acquired by ${t.ownerName} for ${formatMoney(t.teamSoldPrice ?? teamBasePrice)}`,
+          });
+        } else if (t.teamAuctionStatus === 'unsold') {
+          events.push({
+            id: `team-unsold-${t.id}`,
+            tone: 'unsold',
+            text: `PASSED TO ROUND #${teamAuctionRound + 1}: ${t.name}`,
+          });
+        }
+      }
+      events.push({
+        id: 'team-pool-summary',
+        tone: 'info',
+        text: `TEAM AUCTION ROUND #${teamAuctionRound}: ${teamStats.sold}/${teamStats.total} Owners Assigned • ${teamStats.pending} Remaining`,
+      });
+      return events;
+    }
+
+    if (player) {
+      events.push({
+        id: `stage-${player.id}`,
+        tone: 'live',
+        text: `ON STAGE: ${player.name} (${formatPlayerRole(player.role)}) • Base Price ${formatMoney(player.basePrice)}`,
+      });
+    }
 
     for (const log of salesHistory.slice(0, 12)) {
       if (log.status === 'sold') {
@@ -188,22 +272,34 @@ export function BigScreenTvStage({
     });
 
     return events;
-  }, [player, salesHistory, soldCount, totalPlayers, pendingCount, teams.length]);
+  }, [
+    isTeamPhase,
+    activeTeam,
+    activeMarquee,
+    teamAuctionRound,
+    teamBasePrice,
+    teams,
+    teamStats,
+    player,
+    salesHistory,
+    soldCount,
+    totalPlayers,
+    pendingCount,
+  ]);
 
-  const resolvedAgeGroup = inferAgeGroup(
-    player.tournamentId || tournamentId,
-    player.gender,
-    player.ageGroup,
-  );
+  const resolvedAgeGroup = player
+    ? inferAgeGroup(player.tournamentId || tournamentId, player.gender, player.ageGroup)
+    : 'mens';
   const genderLabel =
-    player.gender === 'female' || resolvedAgeGroup === 'womens' || resolvedAgeGroup === 'girls'
+    player && (player.gender === 'female' || resolvedAgeGroup === 'womens' || resolvedAgeGroup === 'girls')
       ? 'Female'
       : 'Male';
-  const statusLabel = getPlayerStatusLabel(player.playerStatus, player.experience);
-  const experienceLabel = formatPlayerExperience(player.experience);
+  const statusLabel = player ? getPlayerStatusLabel(player.playerStatus, player.experience) : 'New Player';
+  const experienceLabel = player ? formatPlayerExperience(player.experience) : null;
   const hasStoryHighlights = Boolean(
-    formatMultilineInline(player.playerNotes || player.bio) ||
-      formatMultilineInline(player.pastAchievements),
+    player &&
+      (formatMultilineInline(player.playerNotes || player.bio) ||
+        formatMultilineInline(player.pastAchievements)),
   );
 
   return (
@@ -251,8 +347,9 @@ export function BigScreenTvStage({
                     className="hidden md:inline-flex text-[10px] font-bold border-white/20 bg-white/[0.05] text-slate-200 uppercase tracking-wider"
                   >
                     {tournamentId === 'kapl-3-womens' ? "Women's League" : "Men's League"}
-                    {selectedAgeGroup !== 'all' ? ` • ${formatAgeGroup(selectedAgeGroup)}` : ''}
-                    {` • ${CATEGORY_ROUND_LABELS[selectedCategory]}`}
+                    {isTeamPhase
+                      ? ` • Team Auction • Round #${teamAuctionRound}`
+                      : `${selectedAgeGroup !== 'all' ? ` • ${formatAgeGroup(selectedAgeGroup)}` : ''} • ${CATEGORY_ROUND_LABELS[selectedCategory]}`}
                   </Badge>
                 </div>
               </div>
@@ -318,15 +415,166 @@ export function BigScreenTvStage({
 
           {/* 3-COLUMN STAGE: Left 24% Wallets | Centre 52% Spotlight | Right 24% Queue */}
           <div className="relative z-10 flex-1 grid grid-cols-1 lg:grid-cols-[minmax(0,24fr)_minmax(0,52fr)_minmax(0,24fr)] gap-3 lg:gap-4 items-stretch my-2.5 lg:my-3 min-h-0 overflow-y-auto lg:overflow-hidden">
-            {/* 3. CENTRE SECTION – PLAYER SPOTLIGHT (first on mobile/tablet, middle 52% on desktop) */}
+            {/* 3. CENTRE SECTION – PLAYER OR TEAM SPOTLIGHT (first on mobile/tablet, middle 52% on desktop) */}
             <section
-              aria-label="Player Spotlight"
+              aria-label={isTeamPhase ? 'Franchise Team Spotlight' : 'Player Spotlight'}
               className="lg:col-start-2 lg:row-start-1 flex flex-col items-center justify-center min-h-0 min-w-0"
             >
-              <div
-                key={player.id}
-                className="kapl-tv-spotlight-enter kapl-tv-spotlight-glow w-full h-full flex flex-col items-center justify-between text-center rounded-3xl border-2 border-amber-500/45 bg-gradient-to-b from-slate-900/95 via-slate-900/80 to-amber-950/20 backdrop-blur-xl p-4 sm:p-6 lg:p-7 min-w-0"
-              >
+              {isTeamPhase && activeTeam ? (
+                <div
+                  key={activeTeam.id}
+                  className="kapl-tv-spotlight-enter kapl-tv-spotlight-glow w-full h-full flex flex-col items-center justify-between text-center rounded-3xl border-2 border-amber-500/45 bg-gradient-to-b from-slate-900/95 via-slate-900/80 to-amber-950/20 backdrop-blur-xl p-4 sm:p-6 lg:p-7 min-w-0"
+                >
+                  {/* Top Status Pill / Owner Confirmed Banner */}
+                  <div className="w-full flex justify-center shrink-0">
+                    {isTeamLotSold ? (
+                      <div className="w-full max-w-xl rounded-2xl border-2 border-emerald-400/70 bg-gradient-to-r from-emerald-950/90 via-emerald-700/80 to-emerald-950/90 px-4 py-2.5 sm:py-3 shadow-xl shadow-emerald-500/25 flex items-center justify-center gap-3 min-w-0">
+                        <TeamBadge team={activeTeam} size="md" showName={false} className="shrink-0" />
+                        <div className="text-left min-w-0">
+                          <span className="text-[10px] sm:text-xs font-black tracking-widest text-emerald-200 uppercase block">
+                            FRANCHISE HAMMER DOWN • ROUND #{teamAuctionRound}
+                          </span>
+                          <span className="text-sm sm:text-lg lg:text-xl font-black text-white truncate block">
+                            OWNED BY {String(activeTeam.ownerName || 'OWNER').toUpperCase()} FOR {formatMoney(activeTeam.teamSoldPrice ?? liveTeamBidAmount)}
+                          </span>
+                        </div>
+                        <Crown className="w-5 h-5 sm:w-6 sm:h-6 text-yellow-300 shrink-0 hidden sm:block" />
+                      </div>
+                    ) : isTeamLotUnsold ? (
+                      <div className="inline-flex items-center gap-2 bg-destructive text-destructive-foreground px-5 py-2 rounded-full font-black text-sm sm:text-lg shadow-lg">
+                        PASSED TO ROUND #{teamAuctionRound + 1}
+                      </div>
+                    ) : (
+                      <div className="inline-flex items-center gap-2 bg-amber-500/15 border border-amber-400/50 text-amber-300 px-4 py-1.5 rounded-full font-black text-xs sm:text-sm tracking-wider uppercase">
+                        <Crown className="w-3.5 h-3.5 text-amber-400" />
+                        TEAM AUCTION • ROUND #{teamAuctionRound}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Team Crest + Name + Included Marquee Player */}
+                  <div className="flex flex-col items-center justify-center my-2 min-w-0 min-h-0 flex-1 w-full overflow-y-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                    <div className="flex items-center justify-center gap-4 mb-2">
+                      <TeamBadge team={activeTeam} size="lg" showName={false} />
+                    </div>
+                    <div className="flex items-center justify-center gap-2 mb-1">
+                      <Badge variant="outline" className="text-xs font-bold border-white/20">
+                        Group {activeTeam.group}
+                      </Badge>
+                      <Badge variant="outline" className="text-xs font-mono font-bold border-emerald-500/35 text-emerald-300 bg-emerald-500/10">
+                        Player Purse Ready: {formatMoney(activeTeam.remainingPurse ?? 10000)}
+                      </Badge>
+                    </div>
+                    <h2 className="text-[clamp(1.75rem,1.2rem+2vw,3.5rem)] leading-tight font-black text-white tracking-tight break-words max-w-full px-2">
+                      {activeTeam.name}
+                    </h2>
+
+                    {activeMarquee && (
+                      <div className="mt-3 w-full max-w-xl rounded-2xl border-2 border-amber-400/40 bg-amber-500/[0.08] p-3.5 sm:p-4 text-left space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider text-amber-300">
+                            <Sparkles className="w-3.5 h-3.5" />
+                            INCLUDED MARQUEE PLAYER
+                          </span>
+                          {getRoleBadge(activeMarquee.role)}
+                        </div>
+                        <div className="flex items-center gap-3.5">
+                          <Avatar className="w-16 h-16 sm:w-20 sm:h-20 border-2 border-amber-400 shadow-lg shrink-0">
+                            <AvatarImage src={activeMarquee.photoUrl || undefined} alt={activeMarquee.name} className="object-cover" />
+                            <AvatarFallback className="bg-amber-500/20 text-amber-300 text-xl font-black">
+                              {activeMarquee.name.slice(0, 2).toUpperCase()}
+                            </AvatarFallback>
+                          </Avatar>
+                          <div className="min-w-0 flex-1">
+                            <p className="text-xl sm:text-2xl font-black text-white truncate">
+                              {activeMarquee.name}
+                            </p>
+                            <p className="text-xs sm:text-sm text-slate-200">
+                              🏏 {activeMarquee.battingStyle || 'Right-hand bat'} • ⚡ {activeMarquee.bowlingStyle || 'None'}
+                            </p>
+                            {activeMarquee.previousTeam && (
+                              <p className="text-xs text-amber-200/90 mt-0.5">
+                                🏟️ Prev Team: {activeMarquee.previousTeam}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                        <PlayerHighlights player={activeMarquee} variant="tv" />
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Base Price & Live Team Bid */}
+                  <div className="w-full max-w-2xl shrink-0">
+                    {isTeamLotSold ? (
+                      <div className="rounded-2xl border-2 border-emerald-400/60 bg-gradient-to-r from-slate-950 via-emerald-950/35 to-slate-950 px-5 py-3.5 sm:py-4 shadow-[0_0_32px_-8px_rgba(16,185,129,0.4)] grid grid-cols-[1fr_auto_1fr] items-center gap-4">
+                        <div className="text-center min-w-0">
+                          <span className="text-[10px] sm:text-xs font-bold tracking-widest text-slate-300/80 uppercase block">
+                            Owner Assigned
+                          </span>
+                          <span className="text-lg sm:text-2xl font-black text-white truncate block">
+                            {activeTeam.ownerName}
+                          </span>
+                        </div>
+                        <div className="h-10 w-px bg-emerald-400/30" aria-hidden="true" />
+                        <div className="text-center min-w-0">
+                          <span className="text-[10px] sm:text-xs font-black tracking-widest text-emerald-300 uppercase block">
+                            Franchise Bid
+                          </span>
+                          <span className="text-[clamp(1.5rem,1.05rem+1.6vw,2.75rem)] leading-none font-black font-mono text-emerald-400 tabular-nums">
+                            {formatMoney(activeTeam.teamSoldPrice ?? liveTeamBidAmount)}
+                          </span>
+                        </div>
+                      </div>
+                    ) : isTeamLiveBidding ? (
+                      <div
+                        aria-live="polite"
+                        aria-atomic="true"
+                        className="rounded-2xl border-2 border-amber-400/75 bg-gradient-to-r from-slate-950 via-amber-950/45 to-slate-950 px-5 py-3.5 sm:py-4 shadow-[0_0_36px_-6px_rgba(234,179,8,0.55)] grid grid-cols-[auto_auto_1fr] items-center gap-4 sm:gap-6"
+                      >
+                        <div className="text-center px-2 sm:px-3 shrink-0">
+                          <span className="text-[10px] sm:text-xs font-bold tracking-widest text-amber-200/70 uppercase block">
+                            Base Price
+                          </span>
+                          <span className="text-lg sm:text-2xl font-black font-mono text-slate-200 tabular-nums">
+                            {formatMoney(teamBasePrice)}
+                          </span>
+                        </div>
+                        <div className="h-12 w-px bg-amber-400/30" aria-hidden="true" />
+                        <div className="text-center min-w-0">
+                          <span className="inline-flex items-center justify-center gap-1.5 text-[10px] sm:text-xs font-black tracking-widest text-amber-300 uppercase">
+                            <span className="relative flex h-2 w-2" aria-hidden="true">
+                              <span className="motion-safe:animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75" />
+                              <span className="relative inline-flex rounded-full h-2 w-2 bg-red-500" />
+                            </span>
+                            LIVE FRANCHISE BID
+                          </span>
+                          <span className="block mt-0.5 text-[clamp(1.85rem,1.2rem+2vw,3.35rem)] leading-none font-black font-mono text-amber-400 tracking-tight tabular-nums">
+                            {formatMoney(liveTeamBidAmount)}
+                          </span>
+                        </div>
+                      </div>
+                    ) : (
+                      <div
+                        aria-live="polite"
+                        aria-atomic="true"
+                        className="rounded-2xl border-2 border-amber-400/60 bg-gradient-to-r from-slate-950 via-amber-950/35 to-slate-950 px-5 py-4 sm:py-5 shadow-[0_0_32px_-8px_rgba(234,179,8,0.45)] flex flex-col items-center justify-center gap-1"
+                      >
+                        <span className="text-[clamp(1.65rem,1.1rem+1.9vw,3.15rem)] leading-none font-black font-mono text-amber-400 tracking-tight tabular-nums">
+                          BASE PRICE – {formatMoney(teamBasePrice)}
+                        </span>
+                        <span className="text-[11px] sm:text-xs font-semibold tracking-widest text-amber-200/75 uppercase">
+                          Franchise Ownership Starting Bid
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ) : player ? (
+                <div
+                  key={player.id}
+                  className="kapl-tv-spotlight-enter kapl-tv-spotlight-glow w-full h-full flex flex-col items-center justify-between text-center rounded-3xl border-2 border-amber-500/45 bg-gradient-to-b from-slate-900/95 via-slate-900/80 to-amber-950/20 backdrop-blur-xl p-4 sm:p-6 lg:p-7 min-w-0"
+                >
                 {/* Status Pill / Sold Franchise Crest Celebration */}
                 <div className="w-full flex justify-center shrink-0">
                   {isSold && assignedTeam ? (
@@ -503,6 +751,7 @@ export function BigScreenTvStage({
                   )}
                 </div>
               </div>
+              ) : null}
             </section>
 
             {/* 2. LEFT SECTION – FRANCHISE WALLETS (24% on lg+) */}
@@ -513,7 +762,7 @@ export function BigScreenTvStage({
               <div className="flex items-center justify-between gap-2 pb-2 mb-2 border-b border-white/10 shrink-0">
                 <h2 className="text-xs font-black text-amber-400 uppercase tracking-wider flex items-center gap-1.5 font-sans">
                   <Wallet className="w-3.5 h-3.5 shrink-0" />
-                  Franchise Wallets
+                  {isTeamPhase ? 'Franchise Owners & Purses' : 'Franchise Wallets'}
                 </h2>
                 <Badge variant="outline" className="text-[10px] font-mono border-white/15 text-muted-foreground">
                   {teams.length} Teams
@@ -533,6 +782,7 @@ export function BigScreenTvStage({
                     const spentPurse = Math.max(0, initialPurse - remainingPurse);
                     const budgetUsedPct =
                       initialPurse > 0 ? Math.min(100, Math.round((spentPurse / initialPurse) * 100)) : 0;
+                    const hasOwner = t.teamAuctionStatus === 'sold' || Boolean(t.ownerName);
 
                     return (
                       <div
@@ -544,20 +794,26 @@ export function BigScreenTvStage({
                             <TeamBadge team={t} size="sm" showName={false} />
                             <div className="min-w-0 flex-1">
                               <p className="text-xs font-bold text-white truncate">{t.name}</p>
-                              <p className="text-[10px] text-muted-foreground flex items-center gap-1">
+                              <p className="text-[10px] text-muted-foreground flex items-center gap-1 truncate">
                                 <Users className="w-2.5 h-2.5 text-amber-400 shrink-0" />
-                                <span>
-                                  Squad {squadCount}/{maxSquad}
+                                <span className="truncate">
+                                  {isTeamPhase
+                                    ? (hasOwner ? `Owner: ${t.ownerName}` : t.teamAuctionStatus === 'unsold' ? `Next Round` : `Purse: ${formatMoney(remainingPurse)}`)
+                                    : `Squad ${squadCount}/${maxSquad}`}
                                 </span>
                               </p>
                             </div>
                           </div>
                           <div className="text-right shrink-0">
                             <p className="text-sm font-mono font-black text-amber-400 leading-none">
-                              {formatMoney(remainingPurse)}
+                              {isTeamPhase && hasOwner && t.teamSoldPrice
+                                ? formatMoney(t.teamSoldPrice)
+                                : formatMoney(remainingPurse)}
                             </p>
                             <p className="text-[9px] text-muted-foreground mt-0.5 tabular-nums">
-                              {budgetUsedPct}% used
+                              {isTeamPhase
+                                ? (hasOwner ? `Purse ${formatMoney(remainingPurse)}` : 'Unassigned')
+                                : `${budgetUsedPct}% used`}
                             </p>
                           </div>
                         </div>
@@ -581,25 +837,25 @@ export function BigScreenTvStage({
 
             {/* 4. RIGHT SECTION – AUCTION QUEUE (24% on lg+) */}
             <aside
-              aria-label="Auction Queue"
+              aria-label={isTeamPhase ? 'Franchise Lot Queue' : 'Auction Queue'}
               className="lg:col-start-3 lg:row-start-1 flex flex-col gap-2.5 min-h-0 min-w-0 bg-card/80 backdrop-blur-md border border-amber-500/20 rounded-3xl p-3 lg:p-3.5 shadow-xl"
             >
               {/* Top Stats: SOLD and PENDING */}
               <div className="grid grid-cols-2 gap-2 shrink-0">
                 <div className="rounded-2xl bg-emerald-500/10 border border-emerald-500/35 p-2.5 text-center">
                   <span className="text-[10px] text-emerald-300 uppercase font-black tracking-wider block">
-                    SOLD
+                    {isTeamPhase ? 'OWNERS SET' : 'SOLD'}
                   </span>
                   <span className="text-lg sm:text-xl font-black font-mono text-emerald-400 tabular-nums transition-all duration-300">
-                    {soldCount}/{totalPlayers}
+                    {isTeamPhase ? `${teamStats.sold}/${teamStats.total}` : `${soldCount}/${totalPlayers}`}
                   </span>
                 </div>
                 <div className="rounded-2xl bg-amber-500/10 border border-amber-500/35 p-2.5 text-center">
                   <span className="text-[10px] text-amber-300 uppercase font-black tracking-wider block">
-                    PENDING
+                    {isTeamPhase ? `ROUND #${teamAuctionRound}` : 'PENDING'}
                   </span>
                   <span className="text-lg sm:text-xl font-black font-mono text-amber-400 tabular-nums transition-all duration-300">
-                    {pendingCount}
+                    {isTeamPhase ? teamStats.pending : pendingCount}
                   </span>
                 </div>
               </div>
@@ -608,17 +864,70 @@ export function BigScreenTvStage({
               <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/10 shrink-0">
                 <h2 className="text-xs font-black text-amber-400 uppercase tracking-wider flex items-center gap-1.5 font-sans">
                   <Clock className="w-3.5 h-3.5 shrink-0" />
-                  Auction Queue
+                  {isTeamPhase ? 'Franchise Lots' : 'Auction Queue'}
                 </h2>
                 <span className="text-[10px] text-muted-foreground font-mono">
-                  {auctionQueue.length} Listed
+                  {isTeamPhase ? `${teams.length} Teams` : `${auctionQueue.length} Listed`}
                 </span>
               </div>
 
               {/* Queue Cards */}
               <div className="flex-1 overflow-y-auto overscroll-contain min-h-0 pr-0.5 space-y-2">
-                {auctionQueue.map((item, idx) => {
-                  const isCurrentSelected = item.id === player.id;
+                {isTeamPhase ? (
+                  teams.map((t, idx) => {
+                    const isCurrentSelected = t.id === activeTeam?.id;
+                    const marquee = resolveTeamMarqueePlayer(t, playerPool);
+                    const tSold = t.teamAuctionStatus === 'sold' || Boolean(t.ownerName);
+                    const tUnsold = t.teamAuctionStatus === 'unsold';
+                    return (
+                      <div
+                        key={t.id}
+                        className={`flex items-center gap-2.5 p-2 rounded-xl border transition-all min-w-0 ${
+                          isCurrentSelected
+                            ? 'bg-amber-500/15 border-2 border-amber-400 shadow-md shadow-amber-500/15'
+                            : tSold
+                              ? 'bg-emerald-500/10 border-emerald-500/30'
+                              : 'bg-white/[0.04] border-white/10'
+                        }`}
+                      >
+                        <span
+                          className={`w-6 h-6 rounded-lg flex items-center justify-center text-[11px] font-black font-mono shrink-0 ${
+                            isCurrentSelected
+                              ? 'bg-amber-400 text-slate-950'
+                              : tSold
+                                ? 'bg-emerald-500/20 text-emerald-300'
+                                : 'bg-white/10 text-amber-300'
+                          }`}
+                        >
+                          {idx + 1}
+                        </span>
+                        <TeamBadge team={t} size="sm" showName={false} />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <p className="text-xs font-bold text-white truncate">{t.name}</p>
+                            {isCurrentSelected && (
+                              <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded bg-amber-400 text-slate-950 shrink-0">
+                                LIVE
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[10px] text-muted-foreground truncate">
+                            {tSold
+                              ? `👑 ${t.ownerName}`
+                              : tUnsold
+                                ? '⏭️ Next Round'
+                                : `⭐ ${marquee?.name || 'Franchise Lot'}`}
+                          </p>
+                        </div>
+                        <span className="text-xs font-mono font-black text-amber-400 shrink-0">
+                          {tSold && t.teamSoldPrice ? formatMoney(t.teamSoldPrice) : formatMoney(teamBasePrice)}
+                        </span>
+                      </div>
+                    );
+                  })
+                ) : (
+                  auctionQueue.map((item, idx) => {
+                  const isCurrentSelected = item.id === player?.id;
                   const itemAgeGroup = inferAgeGroup(
                     item.tournamentId || tournamentId,
                     item.gender,
@@ -681,7 +990,8 @@ export function BigScreenTvStage({
                       </span>
                     </div>
                   );
-                })}
+                })
+                )}
               </div>
             </aside>
           </div>

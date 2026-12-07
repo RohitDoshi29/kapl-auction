@@ -1,40 +1,46 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { PlayerRecord } from '@/lib/cricketTypes';
+import { PlayerRecord, Team } from '@/lib/cricketTypes';
 
 export const QUICK_BID_INCREMENTS = [10, 20, 50, 100, 250] as const;
+export const TEAM_QUICK_BID_INCREMENTS = [100, 250, 500, 1000] as const;
+export const DEFAULT_TEAM_BASE_PRICE = 1000;
 
-interface UseLiveBidSyncOptions {
-  player: PlayerRecord | null;
+interface LiveBidTargetOptions {
+  targetId?: string | null;
+  basePrice: number;
+  isSold: boolean;
+  soldPrice?: number | null;
   syncedCurrentBid?: number;
-  activeStatePlayerId?: string | null;
-  onSyncLiveBid?: (amount: number, expectedPlayerId?: string) => Promise<void> | void;
+  activeStateTargetId?: string | null;
+  onSyncLiveBid?: (amount: number, expectedTargetId?: string) => Promise<void> | void;
 }
 
 /**
- * Manages the Admin podium bid input and synchronizes live increments,
- * resets, and typed values to the Hall TV stage without resetting when teams change.
+ * Shared debounced/live bid controller used by both Player and Team auction stages
+ * so increments, resets, and manual edits stay synced across Admin and Hall TV views.
  */
-export function useLiveBidSync({
-  player,
+function useTargetLiveBidSync({
+  targetId,
+  basePrice,
+  isSold,
+  soldPrice,
   syncedCurrentBid,
-  activeStatePlayerId,
+  activeStateTargetId,
   onSyncLiveBid,
-}: UseLiveBidSyncOptions) {
-  const basePrice = player?.basePrice || 100;
-
+}: LiveBidTargetOptions) {
   const resolveInitialAmount = () => {
-    if (!player) return 100;
-    if (player.auctionStatus === 'sold') {
-      return player.soldPrice || player.basePrice || 100;
+    if (!targetId) return basePrice;
+    if (isSold) {
+      return soldPrice || basePrice;
     }
     if (
-      activeStatePlayerId === player.id &&
+      activeStateTargetId === targetId &&
       typeof syncedCurrentBid === 'number' &&
       syncedCurrentBid > 0
     ) {
-      return Math.max(player.basePrice || 100, syncedCurrentBid);
+      return Math.max(basePrice, syncedCurrentBid);
     }
-    return player.basePrice || 100;
+    return basePrice;
   };
 
   const [bidAmount, setBidAmount] = useState<number>(resolveInitialAmount);
@@ -56,51 +62,50 @@ export function useLiveBidSync({
 
   useEffect(() => {
     cancelPendingSync();
-    if (!player) {
-      setAmountAndRef(100);
+    if (!targetId) {
+      setAmountAndRef(basePrice);
       return;
     }
-    const initial =
-      player.auctionStatus === 'sold'
-        ? player.soldPrice || player.basePrice || 100
-        : activeStatePlayerId === player.id &&
-            typeof syncedCurrentBid === 'number' &&
-            syncedCurrentBid > 0
-          ? Math.max(player.basePrice || 100, syncedCurrentBid)
-          : player.basePrice || 100;
+    const initial = isSold
+      ? soldPrice || basePrice
+      : activeStateTargetId === targetId &&
+          typeof syncedCurrentBid === 'number' &&
+          syncedCurrentBid > 0
+        ? Math.max(basePrice, syncedCurrentBid)
+        : basePrice;
     setAmountAndRef(initial);
-    // Intentionally scoped to player identity/status changes so picking a winning team never resets the price.
+    // Intentionally scoped to lot identity/status changes so switching winning selections never resets price.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [player?.id, player?.auctionStatus, player?.soldPrice, player?.basePrice, cancelPendingSync, setAmountAndRef]);
+  }, [targetId, isSold, soldPrice, basePrice, cancelPendingSync, setAmountAndRef]);
 
   useEffect(() => {
     if (
-      !player ||
+      !targetId ||
       isEditingRef.current ||
-      player.auctionStatus === 'sold' ||
-      activeStatePlayerId !== player.id ||
+      isSold ||
+      activeStateTargetId !== targetId ||
       typeof syncedCurrentBid !== 'number' ||
       syncedCurrentBid <= 0
     ) {
       return;
     }
-    const clamped = Math.max(player.basePrice || 100, syncedCurrentBid);
+    const clamped = Math.max(basePrice, syncedCurrentBid);
     if (clamped !== amountRef.current) {
       setAmountAndRef(clamped);
     }
-  }, [syncedCurrentBid, activeStatePlayerId, player, setAmountAndRef]);
+  }, [syncedCurrentBid, activeStateTargetId, targetId, isSold, basePrice, setAmountAndRef]);
 
   useEffect(() => () => cancelPendingSync(), [cancelPendingSync]);
 
   const syncImmediately = useCallback(
     (nextAmount: number) => {
       cancelPendingSync();
-      if (!player || player.auctionStatus === 'sold') return;
-      const sanitized = Math.max(player.basePrice || 100, Math.round(nextAmount || 0));
+      if (!targetId || isSold) return;
+      const sanitized = Math.max(basePrice, Math.round(nextAmount || 0));
       setAmountAndRef(sanitized);
-      onSyncLiveBid?.(sanitized, player.id);
+      onSyncLiveBid?.(sanitized, targetId);
     },
-    [player, cancelPendingSync, setAmountAndRef, onSyncLiveBid]
+    [targetId, isSold, basePrice, cancelPendingSync, setAmountAndRef, onSyncLiveBid]
   );
 
   const incrementBid = useCallback(
@@ -122,16 +127,16 @@ export function useLiveBidSync({
       const parsed = Number(rawValue) || 0;
       setAmountAndRef(parsed);
       cancelPendingSync();
-      if (!player || player.auctionStatus === 'sold') return;
-      if (parsed >= (player.basePrice || 100)) {
-        const targetPlayerId = player.id;
+      if (!targetId || isSold) return;
+      if (parsed >= basePrice) {
+        const currentTargetId = targetId;
         debounceTimerRef.current = setTimeout(() => {
           debounceTimerRef.current = null;
-          onSyncLiveBid?.(Math.round(parsed), targetPlayerId);
+          onSyncLiveBid?.(Math.round(parsed), currentTargetId);
         }, 650);
       }
     },
-    [player, setAmountAndRef, cancelPendingSync, onSyncLiveBid]
+    [targetId, isSold, basePrice, setAmountAndRef, cancelPendingSync, onSyncLiveBid]
   );
 
   const commitInput = useCallback(() => {
@@ -147,4 +152,60 @@ export function useLiveBidSync({
     commitInput,
     cancelPendingSync,
   };
+}
+
+interface UseLiveBidSyncOptions {
+  player: PlayerRecord | null;
+  syncedCurrentBid?: number;
+  activeStatePlayerId?: string | null;
+  onSyncLiveBid?: (amount: number, expectedPlayerId?: string) => Promise<void> | void;
+}
+
+/**
+ * Manages the Admin podium bid input for Player Auction.
+ */
+export function useLiveBidSync({
+  player,
+  syncedCurrentBid,
+  activeStatePlayerId,
+  onSyncLiveBid,
+}: UseLiveBidSyncOptions) {
+  return useTargetLiveBidSync({
+    targetId: player?.id,
+    basePrice: player?.basePrice || 100,
+    isSold: player?.auctionStatus === 'sold',
+    soldPrice: player?.soldPrice,
+    syncedCurrentBid,
+    activeStateTargetId: activeStatePlayerId,
+    onSyncLiveBid,
+  });
+}
+
+interface UseTeamBidSyncOptions {
+  team: Team | null;
+  basePrice?: number;
+  syncedCurrentBid?: number;
+  activeStateTeamId?: string | null;
+  onSyncLiveBid?: (amount: number, expectedTeamId?: string) => Promise<void> | void;
+}
+
+/**
+ * Manages the Admin podium bid input for multi-round Franchise Team Auction.
+ */
+export function useTeamBidSync({
+  team,
+  basePrice = DEFAULT_TEAM_BASE_PRICE,
+  syncedCurrentBid,
+  activeStateTeamId,
+  onSyncLiveBid,
+}: UseTeamBidSyncOptions) {
+  return useTargetLiveBidSync({
+    targetId: team?.id,
+    basePrice,
+    isSold: team?.teamAuctionStatus === 'sold',
+    soldPrice: team?.teamSoldPrice,
+    syncedCurrentBid,
+    activeStateTargetId: activeStateTeamId,
+    onSyncLiveBid,
+  });
 }

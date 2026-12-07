@@ -5,6 +5,7 @@ import { useAuction } from '@/hooks/useAuction';
 import { useTournament } from '@/contexts/TournamentContext';
 import { Header } from '@/components/cricket/Header';
 import { SinglePlayerAuctionStage } from '@/components/auction/SinglePlayerAuctionStage';
+import { TeamAuctionStage } from '@/components/auction/TeamAuctionStage';
 import { CategoryPlayerGrid } from '@/components/auction/CategoryPlayerGrid';
 import { TeamPurseList } from '@/components/auction/TeamPurseList';
 import { AdminAuctionDesk } from '@/components/auction/AdminAuctionDesk';
@@ -25,7 +26,7 @@ import {
   AlertDialogTrigger,
 } from '@/components/ui/alert-dialog';
 import { toast } from 'sonner';
-import { Gavel, Wallet, Users, Radio, Sparkles, RotateCcw, Trash2, Zap, FileSpreadsheet } from 'lucide-react';
+import { Gavel, Wallet, Users, Radio, Sparkles, RotateCcw, Trash2, Zap, FileSpreadsheet, Crown } from 'lucide-react';
 
 export default function Auction() {
   const { activeTournamentId, setActiveTournamentId } = useTournament();
@@ -34,6 +35,7 @@ export default function Auction() {
 
   const {
     currentPlayer,
+    currentTeam,
     playerPool,
     teams,
     isLoading,
@@ -53,6 +55,17 @@ export default function Auction() {
     addPlayerToAuction,
     removePlayerFromAuction,
     startAcceleratedUnsoldRound,
+    startTeamAuctionPhase,
+    startPlayerAuctionPhase,
+    spotlightTeam,
+    nextTeamInRound,
+    syncTeamLiveBid,
+    updateTeamBasePrice,
+    adminDecideTeamSold,
+    adminDecideTeamUnsold,
+    revertTeamAuctionStatus,
+    startNextTeamAuctionRound,
+    resetTeamAuction,
     autoAdvanceCountdown,
     cancelAutoAdvance,
     isAutoAdvanceEnabled,
@@ -61,6 +74,26 @@ export default function Auction() {
     initializeAuctionData,
     clearAllPlayers,
   } = useAuction(activeTournamentId || 'kapl-3-mens');
+
+  const isTeamAuctionPhase = auctionState?.auctionPhase === 'team';
+  const [showEarlyPlayerStartDialog, setShowEarlyPlayerStartDialog] = useState(false);
+  const unassignedTeamsCount = teams.filter(
+    (t) => !(t.teamAuctionStatus === 'sold' || Boolean(t.ownerName)),
+  ).length;
+
+  const handleToggleAuctionPhase = () => {
+    if (!isTeamAuctionPhase) {
+      setActiveTab('spotlight');
+      startTeamAuctionPhase();
+      return;
+    }
+    if (unassignedTeamsCount > 0) {
+      setShowEarlyPlayerStartDialog(true);
+      return;
+    }
+    setActiveTab('spotlight');
+    startPlayerAuctionPhase();
+  };
 
   const handleResetAuctionData = async () => {
     setIsResetting(true);
@@ -149,6 +182,44 @@ export default function Auction() {
 
             {isAdmin && (
               <>
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={handleToggleAuctionPhase}
+                  className={`min-h-[44px] sm:min-h-0 sm:h-9 text-xs font-black gap-1.5 shadow-sm touch-manipulation ${
+                    isTeamAuctionPhase
+                      ? 'bg-gradient-to-r from-emerald-600 to-teal-500 hover:from-emerald-500 hover:to-teal-400 text-white'
+                      : 'bg-gradient-to-r from-amber-500 to-yellow-500 hover:from-amber-600 hover:to-yellow-600 text-slate-950'
+                  }`}
+                >
+                  <Crown className="w-3.5 h-3.5 shrink-0" />
+                  <span>{isTeamAuctionPhase ? 'Start Player Auction' : 'Start Team Auction'}</span>
+                </Button>
+
+                <AlertDialog open={showEarlyPlayerStartDialog} onOpenChange={setShowEarlyPlayerStartDialog}>
+                  <AlertDialogContent>
+                    <AlertDialogHeader>
+                      <AlertDialogTitle>Start Player Auction with {unassignedTeamsCount} Unassigned Team(s)?</AlertDialogTitle>
+                      <AlertDialogDescription>
+                        {teams.length - unassignedTeamsCount} of {teams.length} teams have Owners assigned. You can start the Player Auction now and switch back to Team Auction anytime, or finish assigning all Owners first.
+                      </AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter>
+                      <AlertDialogCancel>Stay in Team Auction</AlertDialogCancel>
+                      <AlertDialogAction
+                        onClick={() => {
+                          setShowEarlyPlayerStartDialog(false);
+                          setActiveTab('spotlight');
+                          startPlayerAuctionPhase();
+                        }}
+                        className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold"
+                      >
+                        Start Player Auction Anyway
+                      </AlertDialogAction>
+                    </AlertDialogFooter>
+                  </AlertDialogContent>
+                </AlertDialog>
+
                 <ClearPlayersDialog
                   playerCount={playerPool.length}
                   onConfirm={handleClearAllPlayers}
@@ -206,7 +277,12 @@ export default function Auction() {
             )}
 
             {/* Live or Completed Indicator */}
-            {isAllSold ? (
+            {isTeamAuctionPhase ? (
+              <span className="inline-flex items-center gap-1.5 bg-amber-500/20 text-amber-300 border border-amber-500/45 px-2.5 py-1 rounded-full text-xs font-black shadow-xs tracking-wider">
+                <Crown className="w-3.5 h-3.5 text-amber-400" />
+                TEAM AUCTION • ROUND #{auctionState?.teamAuctionRound || 1}
+              </span>
+            ) : isAllSold ? (
               <span className="inline-flex items-center gap-1.5 bg-amber-500/15 text-amber-300 border border-amber-500/40 px-2.5 py-1 rounded-full text-xs font-black shadow-xs tracking-wider">
                 <Sparkles className="w-3.5 h-3.5 text-amber-400" />
                 {playerPool.length}/{playerPool.length} SOLD
@@ -279,51 +355,80 @@ export default function Auction() {
             )}
           </TabsList>
 
-          {/* TAB 1: Single Player Spotlight Stage */}
+          {/* TAB 1: Team Auction Stage (Phase 1) OR Single Player Spotlight Stage (Phase 2) */}
           <TabsContent value="spotlight" className="space-y-6">
-            <SinglePlayerAuctionStage
-              player={currentPlayer}
-              playerPool={playerPool}
-              teams={teams}
-              isAdmin={isAdmin}
-              tournamentId={activeTournamentId}
-              selectedCategory={selectedCategory}
-              selectedAgeGroup={selectedAgeGroup}
-              onAddPlayer={isAdmin ? addPlayerToAuction : undefined}
-              onResetAuction={isAdmin ? handleResetAuctionData : undefined}
-              onNext={isAdmin ? () => nextPlayer('next') : undefined}
-              onPrev={isAdmin ? () => nextPlayer('prev') : undefined}
-              onSpotlightPlayer={isAdmin ? spotlightPlayer : undefined}
-              currentBid={auctionState?.currentBid}
-              activeStatePlayerId={auctionState?.currentPlayerId}
-              auctionStatus={auctionState?.status}
-              highestBidderTeamId={auctionState?.highestBidderTeamId}
-              onSyncLiveBid={isAdmin ? syncLiveBid : undefined}
-              onDecideSold={isAdmin ? adminDecideSold : undefined}
-              onDecideUnsold={isAdmin ? adminDecideUnsold : undefined}
-              onRevert={isAdmin ? revertPlayerStatus : undefined}
-              salesHistory={salesHistory}
-              autoAdvanceCountdown={isAdmin ? autoAdvanceCountdown : null}
-              onCancelAutoAdvance={isAdmin ? cancelAutoAdvance : undefined}
-            />
-
-            {/* Category Players Bar Below Spotlight for Quick Navigation */}
-            <div>
-              <h3 className="text-sm font-bold text-muted-foreground uppercase tracking-wider mb-3">
-                Browse Category Players
-              </h3>
-              <CategoryPlayerGrid
-                players={playerPool}
+            {isTeamAuctionPhase ? (
+              <TeamAuctionStage
                 teams={teams}
-                selectedCategory={selectedCategory}
-                selectedAgeGroup={selectedAgeGroup}
-                selectedPlayerId={currentPlayer?.id}
+                playerPool={playerPool}
+                currentTeam={currentTeam}
+                tournamentId={activeTournamentId}
                 isAdmin={isAdmin}
-                onSelectCategory={setSelectedCategory}
-                onSelectAgeGroup={setSelectedAgeGroup}
-                onSelectPlayer={isAdmin ? (p) => spotlightPlayer(p) : undefined}
+                teamBasePrice={auctionState?.teamBasePrice}
+                teamAuctionRound={auctionState?.teamAuctionRound}
+                currentTeamBid={auctionState?.currentTeamBid}
+                teamBidStatus={auctionState?.teamBidStatus}
+                activeStateTeamId={auctionState?.currentTeamId}
+                salesHistory={salesHistory}
+                onSpotlightTeam={isAdmin ? spotlightTeam : undefined}
+                onNextTeam={isAdmin ? () => nextTeamInRound('next') : undefined}
+                onPrevTeam={isAdmin ? () => nextTeamInRound('prev') : undefined}
+                onSyncTeamLiveBid={isAdmin ? syncTeamLiveBid : undefined}
+                onUpdateTeamBasePrice={isAdmin ? updateTeamBasePrice : undefined}
+                onDecideTeamSold={isAdmin ? adminDecideTeamSold : undefined}
+                onDecideTeamUnsold={isAdmin ? adminDecideTeamUnsold : undefined}
+                onRevertTeamStatus={isAdmin ? revertTeamAuctionStatus : undefined}
+                onStartNextRound={isAdmin ? startNextTeamAuctionRound : undefined}
+                onResetTeamAuction={isAdmin ? resetTeamAuction : undefined}
+                onStartPlayerAuction={isAdmin ? startPlayerAuctionPhase : undefined}
               />
-            </div>
+            ) : (
+              <>
+                <SinglePlayerAuctionStage
+                  player={currentPlayer}
+                  playerPool={playerPool}
+                  teams={teams}
+                  isAdmin={isAdmin}
+                  tournamentId={activeTournamentId}
+                  selectedCategory={selectedCategory}
+                  selectedAgeGroup={selectedAgeGroup}
+                  onAddPlayer={isAdmin ? addPlayerToAuction : undefined}
+                  onResetAuction={isAdmin ? handleResetAuctionData : undefined}
+                  onNext={isAdmin ? () => nextPlayer('next') : undefined}
+                  onPrev={isAdmin ? () => nextPlayer('prev') : undefined}
+                  onSpotlightPlayer={isAdmin ? spotlightPlayer : undefined}
+                  currentBid={auctionState?.currentBid}
+                  activeStatePlayerId={auctionState?.currentPlayerId}
+                  auctionStatus={auctionState?.status}
+                  highestBidderTeamId={auctionState?.highestBidderTeamId}
+                  onSyncLiveBid={isAdmin ? syncLiveBid : undefined}
+                  onDecideSold={isAdmin ? adminDecideSold : undefined}
+                  onDecideUnsold={isAdmin ? adminDecideUnsold : undefined}
+                  onRevert={isAdmin ? revertPlayerStatus : undefined}
+                  salesHistory={salesHistory}
+                  autoAdvanceCountdown={isAdmin ? autoAdvanceCountdown : null}
+                  onCancelAutoAdvance={isAdmin ? cancelAutoAdvance : undefined}
+                />
+
+                {/* Category Players Bar Below Spotlight for Quick Navigation */}
+                <div>
+                  <h3 className="text-sm font-bold text-muted-foreground uppercase tracking-wider mb-3">
+                    Browse Category Players
+                  </h3>
+                  <CategoryPlayerGrid
+                    players={playerPool}
+                    teams={teams}
+                    selectedCategory={selectedCategory}
+                    selectedAgeGroup={selectedAgeGroup}
+                    selectedPlayerId={currentPlayer?.id}
+                    isAdmin={isAdmin}
+                    onSelectCategory={setSelectedCategory}
+                    onSelectAgeGroup={setSelectedAgeGroup}
+                    onSelectPlayer={isAdmin ? (p) => spotlightPlayer(p) : undefined}
+                  />
+                </div>
+              </>
+            )}
           </TabsContent>
 
           {/* TAB 2: Full Category-Wise Players Display */}

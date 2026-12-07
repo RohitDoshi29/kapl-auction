@@ -1,5 +1,6 @@
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
+import type { PlayerRecord, Team } from "@/lib/cricketTypes";
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
@@ -187,4 +188,62 @@ export function stripUndefined<T extends Record<string, any>>(obj: T): T {
     }
   }
   return cleaned as T;
+}
+
+/**
+ * Resolve a franchise team's assigned Marquee Player from the live player pool or team roster fallback.
+ */
+export function resolveTeamMarqueePlayer(
+  team?: Team | null,
+  playerPool: PlayerRecord[] = [],
+): PlayerRecord | null {
+  if (!team) return null;
+
+  if (team.marqueePlayerId) {
+    const byId = playerPool.find((p) => p.id === team.marqueePlayerId);
+    if (byId) return byId;
+  }
+
+  const flagged = playerPool.find(
+    (p) => p.teamId === team.id && (p.isMarquee || (team.captainPlayerId && p.id === team.captainPlayerId)),
+  );
+  if (flagged) return flagged;
+
+  const soldInTeam = playerPool.find((p) => p.teamId === team.id && p.auctionStatus === 'sold');
+  if (soldInTeam) return soldInTeam;
+
+  const squadMarquee = (team.players || []).find((p) => p.isMarquee) || (team.players || [])[0];
+  if (squadMarquee) {
+    return {
+      id: squadMarquee.id,
+      tournamentId: team.tournamentId || 'kapl-3-mens',
+      teamId: team.id,
+      name: squadMarquee.name,
+      role: squadMarquee.role || 'all_rounder',
+      battingStyle: squadMarquee.battingStyle,
+      bowlingStyle: squadMarquee.bowlingStyle,
+      photoUrl: squadMarquee.photo || null,
+      basePrice: squadMarquee.basePrice || 100,
+      soldPrice: squadMarquee.soldPrice ?? 1000,
+      auctionStatus: squadMarquee.auctionStatus || 'sold',
+      isMarquee: true,
+    };
+  }
+
+  if (team.marqueePlayerName) {
+    return {
+      id: team.marqueePlayerId || `${team.id}_marquee`,
+      tournamentId: team.tournamentId || 'kapl-3-mens',
+      teamId: team.id,
+      name: team.marqueePlayerName,
+      role: 'all_rounder',
+      photoUrl: null,
+      basePrice: 100,
+      soldPrice: 1000,
+      auctionStatus: 'sold',
+      isMarquee: true,
+    };
+  }
+
+  return null;
 }

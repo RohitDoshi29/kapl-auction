@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { firestore } from '@/integrations/firebase/client';
 import {
   addDoc,
@@ -35,6 +35,48 @@ import { saveToPlayerVault, removePlayerFromLocalStores, clearLocalPlayersForTou
 import { toast } from 'sonner';
 import { playAuctionGavel, playBoundaryFour } from '@/lib/soundEffects';
 import { triggerQuickBurst } from '@/lib/confetti';
+import { DEFAULT_TEAM_BASE_PRICE } from '@/hooks/useLiveBidSync';
+
+function createDefaultAuctionState(tournamentId: string): AuctionState {
+  return {
+    id: tournamentId,
+    tournamentId,
+    currentPlayerId: null,
+    currentBid: 100,
+    highestBidderTeamId: null,
+    bidHistory: [],
+    status: 'idle',
+    timerEndsAt: null,
+    updatedAt: new Date().toISOString(),
+    auctionPhase: 'player',
+    teamBasePrice: DEFAULT_TEAM_BASE_PRICE,
+    teamAuctionRound: 1,
+    currentTeamId: null,
+    currentTeamBid: DEFAULT_TEAM_BASE_PRICE,
+    teamBidStatus: 'idle',
+  };
+}
+
+function mapFirestoreAuctionState(stateData: any, tournamentId: string): AuctionState {
+  const baseTeamPrice = Math.max(10, Number(stateData?.team_base_price ?? DEFAULT_TEAM_BASE_PRICE));
+  return {
+    id: stateData?.id || tournamentId,
+    tournamentId: stateData?.tournament_id || tournamentId,
+    currentPlayerId: stateData?.current_player_id || null,
+    currentBid: Number(stateData?.current_bid || 0),
+    highestBidderTeamId: stateData?.highest_bidder_team_id || null,
+    bidHistory: (stateData?.bid_history as unknown as BidHistoryEntry[]) || [],
+    status: stateData?.status || 'idle',
+    timerEndsAt: stateData?.timer_ends_at || null,
+    updatedAt: stateData?.updated_at,
+    auctionPhase: stateData?.auction_phase === 'team' ? 'team' : 'player',
+    teamBasePrice: baseTeamPrice,
+    teamAuctionRound: Math.max(1, Number(stateData?.team_auction_round || 1)),
+    currentTeamId: stateData?.current_team_id || null,
+    currentTeamBid: Number(stateData?.current_team_bid ?? baseTeamPrice),
+    teamBidStatus: stateData?.team_bid_status || 'idle',
+  };
+}
 
 function mapFirestorePlayerDoc(p: any, fallbackTournamentId: string): PlayerRecord {
   const tId = p.tournament_id || p.tournamentId || fallbackTournamentId;
@@ -62,6 +104,7 @@ function mapFirestorePlayerDoc(p: any, fallbackTournamentId: string): PlayerReco
     playerNotes: normalizeOptionalText(p.player_notes || p.playerNotes || p.bio),
     pastAchievements: normalizeOptionalText(p.past_achievements || p.pastAchievements),
     bio: normalizeOptionalText(p.bio),
+    isMarquee: Boolean(p.is_marquee ?? p.isMarquee),
     createdAt: p.created_at || p.createdAt || undefined,
     updatedAt: p.updated_at || p.updatedAt || undefined,
   };
@@ -224,6 +267,7 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
   });
   const lastAddedPlayerIdRef = useRef<string | null>(null);
   const lastCelebratedSaleKeyRef = useRef<string | null>(null);
+  const lastCelebratedTeamSaleKeyRef = useRef<string | null>(null);
   const playerPoolRef = useRef<PlayerRecord[]>(playerPool);
   playerPoolRef.current = playerPool;
   const teamsRef = useRef<Team[]>(teams);
@@ -277,20 +321,11 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
         const stateDocSnap = await getDoc(stateDocRef);
 
         if (stateDocSnap.exists()) {
-          const stateData = stateDocSnap.data();
-          const state: AuctionState = {
-            id: stateData.id || tournamentId,
-            tournamentId: stateData.tournament_id || tournamentId,
-            currentPlayerId: stateData.current_player_id || null,
-            currentBid: Number(stateData.current_bid || 0),
-            highestBidderTeamId: stateData.highest_bidder_team_id || null,
-            bidHistory: (stateData.bid_history as unknown as BidHistoryEntry[]) || [],
-            status: stateData.status || 'idle',
-            timerEndsAt: stateData.timer_ends_at || null,
-            updatedAt: stateData.updated_at,
-          };
+          const state = mapFirestoreAuctionState(stateDocSnap.data(), tournamentId);
           setAuctionState(state);
           activePlayerId = state.currentPlayerId || null;
+        } else {
+          setAuctionState(createDefaultAuctionState(tournamentId));
         }
       } catch (stateErr: any) {
         console.warn('Firestore auction_state fetch notice:', formatFirestoreError(stateErr));
@@ -481,7 +516,8 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
               name: p.name,
               photo: p.photoUrl,
               role: p.role,
-              soldPrice: p.soldPrice || p.basePrice || 0,
+              soldPrice: p.soldPrice ?? p.basePrice ?? 0,
+              isMarquee: Boolean(p.isMarquee),
             }));
           } else if (mappedPlayers.length > 0 && Array.isArray(t.players) && t.players.length > 0) {
             const validIds = new Set(mappedPlayers.map((mp) => mp.id));
@@ -494,6 +530,18 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
           const currentPurse = Math.max(0, initialPurse - totalSpent);
 
           const resolvedOwnerEmails = resolveTeamOwnerEmails(t);
+          const marqueeCandidate =
+            soldFromPool.find((p) => p.isMarquee) ||
+            soldFromPool.find((p) => p.id === (t.marquee_player_id || t.captain_player_id)) ||
+            soldFromPool[0];
+          const resolvedOwnerName = normalizeOptionalText(t.owner_name) ?? undefined;
+          const rawTeamStatus = t.team_auction_status || t.teamAuctionStatus;
+          const resolvedTeamAuctionStatus: Team['teamAuctionStatus'] =
+            rawTeamStatus === 'sold' || rawTeamStatus === 'unsold' || rawTeamStatus === 'pending'
+              ? rawTeamStatus
+              : resolvedOwnerName
+                ? 'sold'
+                : 'pending';
           return {
             id: t.id,
             name: t.name,
@@ -507,12 +555,17 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
             remainingPurse: currentPurse,
             maxSquadSize: t.max_squad_size || 10,
             captainUserId: t.captain_user_id || meta.captainUserId || null,
-            ownerName: t.owner_name ?? undefined,
+            ownerName: resolvedOwnerName,
             ownerEmail: resolvedOwnerEmails[0] ?? null,
             ownerEmails: resolvedOwnerEmails,
             ownerUserId: t.owner_user_id ?? null,
             captainName: meta.captainName || t.captain_name || (tournamentId === 'kapl-3-womens' ? DEFAULT_WOMENS_TEAMS : DEFAULT_TEAMS).find(d => d.id === t.id)?.captainName || (teamPlayers[0]?.name || undefined),
             captainPlayerId: meta.captainPlayerId || t.captain_player_id || (tournamentId === 'kapl-3-womens' ? DEFAULT_WOMENS_TEAMS : DEFAULT_TEAMS).find(d => d.id === t.id)?.captainPlayerId || (teamPlayers[0]?.id || null),
+            marqueePlayerId: t.marquee_player_id || marqueeCandidate?.id || null,
+            marqueePlayerName: t.marquee_player_name || marqueeCandidate?.name || null,
+            teamAuctionStatus: resolvedTeamAuctionStatus,
+            teamSoldPrice: t.team_sold_price != null ? Number(t.team_sold_price) : null,
+            teamAuctionRound: Math.max(1, Number(t.team_auction_round || 1)),
           };
         });
 
@@ -720,8 +773,7 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
         setCurrentPlayer(player);
         setSelectedCategory((prev) => (prev === 'all' ? 'all' : (player.role || 'all_rounder')));
         setAuctionState((prev) => ({
-          id: prev?.id || tournamentId,
-          tournamentId,
+          ...(prev || createDefaultAuctionState(tournamentId)),
           currentPlayerId: player.id,
           currentBid: player.soldPrice || player.basePrice || 100,
           highestBidderTeamId: player.teamId || null,
@@ -736,8 +788,7 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
       } else if (event === 'auction_bid_placed') {
         const { amount, teamId, teamName, playerId, bidHistoryEntry, silent, status } = envelope;
         setAuctionState((prev) => ({
-          id: prev?.id || tournamentId,
-          tournamentId,
+          ...(prev || createDefaultAuctionState(tournamentId)),
           currentPlayerId: playerId || prev?.currentPlayerId || null,
           currentBid: amount,
           highestBidderTeamId: teamId !== undefined ? teamId : (prev?.highestBidderTeamId ?? null),
@@ -797,8 +848,7 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
 
         setCurrentPlayer(prev => prev && prev.id === log.playerId ? { ...prev, auctionStatus: 'sold', teamId: log.teamId, soldPrice: log.amount } : prev);
         setAuctionState((prev) => ({
-          id: prev?.id || tournamentId,
-          tournamentId,
+          ...(prev || createDefaultAuctionState(tournamentId)),
           currentPlayerId: log.playerId,
           currentBid: log.amount,
           highestBidderTeamId: log.teamId,
@@ -910,8 +960,7 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
         setSelectedAgeGroup('all');
         setSalesHistory([]);
         setAuctionState((prev) => ({
-          id: prev?.id || tournamentId,
-          tournamentId,
+          ...(prev || createDefaultAuctionState(tournamentId)),
           currentPlayerId: resetCurrent?.id || null,
           currentBid: resetCurrent?.basePrice || 100,
           highestBidderTeamId: null,
@@ -955,8 +1004,7 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
         setSelectedAgeGroup('all');
         setSalesHistory([]);
         setAuctionState((prev) => ({
-          id: prev?.id || tournamentId,
-          tournamentId,
+          ...(prev || createDefaultAuctionState(tournamentId)),
           currentPlayerId: null,
           currentBid: 100,
           highestBidderTeamId: null,
@@ -981,8 +1029,7 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
           setCurrentPlayer(envelope.firstPlayer);
           setSelectedCategory((prev) => (prev === 'all' ? 'all' : (envelope.firstPlayer.role || 'all_rounder')));
           setAuctionState((prev) => ({
-            id: prev?.id || tournamentId,
-            tournamentId,
+            ...(prev || createDefaultAuctionState(tournamentId)),
             currentPlayerId: envelope.firstPlayer.id,
             currentBid: envelope.firstPlayer.basePrice || 100,
             highestBidderTeamId: null,
@@ -1083,6 +1130,156 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
           } catch {}
           return updated;
         });
+      } else if (event === 'team_auction_phase_changed') {
+        setAuctionState((prev) => ({
+          ...(prev || createDefaultAuctionState(tournamentId)),
+          auctionPhase: envelope.phase === 'team' ? 'team' : 'player',
+          teamBasePrice: envelope.teamBasePrice ?? prev?.teamBasePrice ?? DEFAULT_TEAM_BASE_PRICE,
+          currentTeamId: envelope.currentTeamId !== undefined ? envelope.currentTeamId : prev?.currentTeamId ?? null,
+          currentTeamBid: envelope.currentTeamBid ?? prev?.currentTeamBid ?? DEFAULT_TEAM_BASE_PRICE,
+          teamBidStatus: envelope.teamBidStatus ?? prev?.teamBidStatus ?? 'idle',
+          updatedAt: new Date().toISOString(),
+        }));
+      } else if (event === 'team_auction_spotlight') {
+        setAuctionState((prev) => ({
+          ...(prev || createDefaultAuctionState(tournamentId)),
+          auctionPhase: 'team',
+          currentTeamId: envelope.teamId || null,
+          currentTeamBid: envelope.currentBid ?? prev?.teamBasePrice ?? DEFAULT_TEAM_BASE_PRICE,
+          teamBidStatus: envelope.teamBidStatus || 'idle',
+          updatedAt: new Date().toISOString(),
+        }));
+      } else if (event === 'team_auction_bid_placed') {
+        setAuctionState((prev) => ({
+          ...(prev || createDefaultAuctionState(tournamentId)),
+          auctionPhase: 'team',
+          currentTeamId: envelope.teamId || prev?.currentTeamId || null,
+          currentTeamBid: envelope.amount,
+          teamBidStatus: envelope.teamBidStatus || 'bidding',
+          updatedAt: new Date().toISOString(),
+        }));
+      } else if (event === 'team_auction_sold' && envelope.teamId) {
+        const { teamId, ownerName, soldPrice, round } = envelope;
+        let matchedTeamName = 'Franchise';
+        setTeams((prev) => {
+          const updated = prev.map((t) => {
+            if (t.id !== teamId) return t;
+            matchedTeamName = t.name;
+            return {
+              ...t,
+              ownerName,
+              teamAuctionStatus: 'sold' as const,
+              teamSoldPrice: soldPrice,
+              teamAuctionRound: round ?? t.teamAuctionRound ?? 1,
+            };
+          });
+          try {
+            localStorage.setItem(`kapl_auction_teams_${tournamentId}`, JSON.stringify(updated));
+            localStorage.setItem('kapl_teams', JSON.stringify(updated));
+          } catch {}
+          return updated;
+        });
+        setAuctionState((prev) => ({
+          ...(prev || createDefaultAuctionState(tournamentId)),
+          auctionPhase: 'team',
+          currentTeamId: teamId,
+          currentTeamBid: soldPrice,
+          teamBidStatus: 'sold',
+          updatedAt: new Date().toISOString(),
+        }));
+        lastCelebratedTeamSaleKeyRef.current = `${teamId}:${soldPrice}:${ownerName || ''}`;
+        playAuctionGavel();
+        triggerQuickBurst();
+        toast.success(`🎉 FRANCHISE SOLD! ${matchedTeamName} acquired by ${ownerName} for ₹${Number(soldPrice || 0).toLocaleString('en-IN')}!`, { duration: 6000 });
+      } else if (event === 'team_auction_unsold' && envelope.teamId) {
+        const { teamId } = envelope;
+        setTeams((prev) => {
+          const updated = prev.map((t) =>
+            t.id === teamId
+              ? { ...t, ownerName: undefined, teamAuctionStatus: 'unsold' as const, teamSoldPrice: null }
+              : t
+          );
+          try {
+            localStorage.setItem(`kapl_auction_teams_${tournamentId}`, JSON.stringify(updated));
+            localStorage.setItem('kapl_teams', JSON.stringify(updated));
+          } catch {}
+          return updated;
+        });
+        setAuctionState((prev) => ({
+          ...(prev || createDefaultAuctionState(tournamentId)),
+          currentTeamId: teamId,
+          teamBidStatus: 'unsold',
+          updatedAt: new Date().toISOString(),
+        }));
+      } else if (event === 'team_auction_revert' && envelope.teamId) {
+        const { teamId } = envelope;
+        setTeams((prev) => {
+          const updated = prev.map((t) =>
+            t.id === teamId
+              ? { ...t, ownerName: undefined, teamAuctionStatus: 'pending' as const, teamSoldPrice: null }
+              : t
+          );
+          try {
+            localStorage.setItem(`kapl_auction_teams_${tournamentId}`, JSON.stringify(updated));
+            localStorage.setItem('kapl_teams', JSON.stringify(updated));
+          } catch {}
+          return updated;
+        });
+        setAuctionState((prev) => ({
+          ...(prev || createDefaultAuctionState(tournamentId)),
+          currentTeamId: teamId,
+          currentTeamBid: prev?.teamBasePrice || DEFAULT_TEAM_BASE_PRICE,
+          teamBidStatus: 'idle',
+          updatedAt: new Date().toISOString(),
+        }));
+      } else if (event === 'team_auction_next_round') {
+        const nextRound = Math.max(2, Number(envelope.round || 2));
+        const promotedIds = new Set<string>(Array.isArray(envelope.promotedTeamIds) ? envelope.promotedTeamIds : []);
+        setTeams((prev) => {
+          const updated = prev.map((t) =>
+            promotedIds.has(t.id)
+              ? { ...t, ownerName: undefined, teamAuctionStatus: 'pending' as const, teamSoldPrice: null, teamAuctionRound: nextRound }
+              : t
+          );
+          try {
+            localStorage.setItem(`kapl_auction_teams_${tournamentId}`, JSON.stringify(updated));
+            localStorage.setItem('kapl_teams', JSON.stringify(updated));
+          } catch {}
+          return updated;
+        });
+        setAuctionState((prev) => ({
+          ...(prev || createDefaultAuctionState(tournamentId)),
+          auctionPhase: 'team',
+          teamAuctionRound: nextRound,
+          currentTeamId: envelope.firstTeamId || prev?.currentTeamId || null,
+          currentTeamBid: prev?.teamBasePrice || DEFAULT_TEAM_BASE_PRICE,
+          teamBidStatus: 'idle',
+          updatedAt: new Date().toISOString(),
+        }));
+        toast.info(`⚡ Team Auction Round #${nextRound} Started!`);
+      } else if (event === 'team_auction_reset') {
+        setTeams((prev) => {
+          const updated = prev.map((t) => ({
+            ...t,
+            ownerName: undefined,
+            teamAuctionStatus: 'pending' as const,
+            teamSoldPrice: null,
+            teamAuctionRound: 1,
+          }));
+          try {
+            localStorage.setItem(`kapl_auction_teams_${tournamentId}`, JSON.stringify(updated));
+            localStorage.setItem('kapl_teams', JSON.stringify(updated));
+          } catch {}
+          return updated;
+        });
+        setAuctionState((prev) => ({
+          ...(prev || createDefaultAuctionState(tournamentId)),
+          teamAuctionRound: 1,
+          currentTeamId: envelope.firstTeamId || prev?.currentTeamId || null,
+          currentTeamBid: prev?.teamBasePrice || DEFAULT_TEAM_BASE_PRICE,
+          teamBidStatus: 'idle',
+          updatedAt: new Date().toISOString(),
+        }));
       }
     };
 
@@ -1107,18 +1304,29 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
         }
         if (!snap.exists()) return;
         const stateData = snap.data();
-        const nextState: AuctionState = {
-          id: stateData.id || tournamentId,
-          tournamentId: stateData.tournament_id || tournamentId,
-          currentPlayerId: stateData.current_player_id || null,
-          currentBid: Number(stateData.current_bid || 0),
-          highestBidderTeamId: stateData.highest_bidder_team_id || null,
-          bidHistory: (stateData.bid_history as unknown as BidHistoryEntry[]) || [],
-          status: stateData.status || 'idle',
-          timerEndsAt: stateData.timer_ends_at || null,
-          updatedAt: stateData.updated_at,
-        };
+        const nextState = mapFirestoreAuctionState(stateData, tournamentId);
         setAuctionState(nextState);
+
+        if (nextState.auctionPhase === 'team' && nextState.currentTeamId) {
+          if (nextState.teamBidStatus === 'sold') {
+            const soldTeam = teamsRef.current.find((t) => t.id === nextState.currentTeamId);
+            const teamSaleKey = `${nextState.currentTeamId}:${nextState.currentTeamBid}:${soldTeam?.ownerName || ''}`;
+            if (lastCelebratedTeamSaleKeyRef.current !== teamSaleKey) {
+              lastCelebratedTeamSaleKeyRef.current = teamSaleKey;
+              playAuctionGavel();
+              triggerQuickBurst();
+              if (soldTeam) {
+                toast.success(
+                  `🎉 FRANCHISE SOLD! ${soldTeam.name} won${soldTeam.ownerName ? ` by ${soldTeam.ownerName}` : ''} for ₹${Number(nextState.currentTeamBid || 0).toLocaleString('en-IN')}!`,
+                  { duration: 6000 },
+                );
+              }
+              debouncedFetchData();
+            }
+          } else {
+            lastCelebratedTeamSaleKeyRef.current = null;
+          }
+        }
 
         if (nextState.currentPlayerId) {
           const matching = playerPoolRef.current.find((p) => p.id === nextState.currentPlayerId);
@@ -1390,8 +1598,7 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
     setCurrentPlayer(player);
     setSelectedCategory((prev) => (prev === 'all' ? 'all' : player.role));
     setAuctionState((prev) => ({
-      id: prev?.id || tournamentId,
-      tournamentId,
+      ...(prev || createDefaultAuctionState(tournamentId)),
       currentPlayerId: player.id,
       currentBid: nextBid,
       highestBidderTeamId: player.teamId || null,
@@ -1469,8 +1676,7 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
       const now = new Date().toISOString();
 
       setAuctionState((prev) => ({
-        id: prev?.id || tournamentId,
-        tournamentId,
+        ...(prev || createDefaultAuctionState(tournamentId)),
         currentPlayerId: currentPlayer.id,
         currentBid: sanitizedAmount,
         highestBidderTeamId: null,
@@ -1783,8 +1989,7 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
     setTeams(updatedTeams);
     setCurrentPlayer(prev => prev && prev.id === targetPlayer.id ? { ...prev, auctionStatus: 'sold', teamId: targetTeam.id, soldPrice } : prev);
     setAuctionState((prev) => ({
-      id: prev?.id || tournamentId,
-      tournamentId,
+      ...(prev || createDefaultAuctionState(tournamentId)),
       currentPlayerId: targetPlayer.id,
       currentBid: soldPrice,
       highestBidderTeamId: targetTeam.id,
@@ -1871,8 +2076,7 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
     setPlayerPool(updatedPool);
     setCurrentPlayer(prev => prev && prev.id === targetPlayer.id ? { ...prev, auctionStatus: 'unsold', teamId: null, soldPrice: null } : prev);
     setAuctionState((prev) => ({
-      id: prev?.id || tournamentId,
-      tournamentId,
+      ...(prev || createDefaultAuctionState(tournamentId)),
       currentPlayerId: targetPlayer.id,
       currentBid: targetPlayer.basePrice || 100,
       highestBidderTeamId: null,
@@ -2468,12 +2672,668 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
     }
   }, [tournamentId, broadcastAuctionEvent, isAdmin, fetchData]);
 
+  // Derived active franchise lot for Team Auction phase
+  const currentTeam = useMemo(() => {
+    if (!teams.length) return null;
+    if (auctionState?.currentTeamId) {
+      const matched = teams.find((t) => t.id === auctionState.currentTeamId);
+      if (matched) return matched;
+    }
+    return (
+      teams.find((t) => t.teamAuctionStatus === 'pending') ||
+      teams.find((t) => t.teamAuctionStatus === 'unsold') ||
+      teams[0] ||
+      null
+    );
+  }, [teams, auctionState?.currentTeamId]);
+
+  const persistTeamsLocalAndEvent = useCallback(
+    (nextTeams: Team[], broadcastEventName?: string, extraPayload?: Record<string, any>) => {
+      setTeams(nextTeams);
+      try {
+        localStorage.setItem(`kapl_auction_teams_${tournamentId}`, JSON.stringify(nextTeams));
+        localStorage.setItem('kapl_teams', JSON.stringify(nextTeams));
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('kapl-teams-updated', { detail: nextTeams }));
+        }
+      } catch {}
+      if (broadcastEventName) {
+        broadcastAuctionEvent(broadcastEventName, extraPayload || {});
+      }
+    },
+    [tournamentId, broadcastAuctionEvent],
+  );
+
+  const persistTeamAuctionStateDoc = useCallback(
+    async (
+      firestoreFields: Record<string, any>,
+      localPatch: Partial<AuctionState>,
+    ) => {
+      const nowIso = new Date().toISOString();
+      setAuctionState((prev) => ({
+        ...(prev || createDefaultAuctionState(tournamentId)),
+        ...localPatch,
+        updatedAt: nowIso,
+      }));
+      try {
+        await setDoc(
+          doc(firestore, 'auction_state', tournamentId),
+          stripUndefined({
+            id: auctionState?.id || tournamentId,
+            tournament_id: tournamentId,
+            ...firestoreFields,
+            updated_at: nowIso,
+          }),
+          { merge: true },
+        );
+      } catch (err: any) {
+        console.warn('Team auction state sync notice:', formatFirestoreError(err));
+      }
+    },
+    [tournamentId, auctionState?.id],
+  );
+
+  const spotlightTeam = useCallback(
+    async (team: Team, baseOverride?: number) => {
+      if (!isAdmin) return;
+      const base = Math.max(10, Number(baseOverride ?? auctionState?.teamBasePrice ?? DEFAULT_TEAM_BASE_PRICE));
+      const nextStatus: AuctionState['teamBidStatus'] =
+        team.teamAuctionStatus === 'sold'
+          ? 'sold'
+          : team.teamAuctionStatus === 'unsold'
+            ? 'unsold'
+            : 'idle';
+      const nextBid =
+        team.teamAuctionStatus === 'sold'
+          ? (team.teamSoldPrice ?? base)
+          : base;
+
+      broadcastAuctionEvent('team_auction_spotlight', {
+        teamId: team.id,
+        currentBid: nextBid,
+        teamBidStatus: nextStatus,
+      });
+
+      await persistTeamAuctionStateDoc(
+        {
+          auction_phase: 'team',
+          team_base_price: base,
+          current_team_id: team.id,
+          current_team_bid: nextBid,
+          team_bid_status: nextStatus,
+        },
+        {
+          auctionPhase: 'team',
+          teamBasePrice: base,
+          currentTeamId: team.id,
+          currentTeamBid: nextBid,
+          teamBidStatus: nextStatus,
+        },
+      );
+      toast.info(`🏟️ On Stage: ${team.name}`);
+    },
+    [isAdmin, auctionState?.teamBasePrice, broadcastAuctionEvent, persistTeamAuctionStateDoc],
+  );
+
+  const startTeamAuctionPhase = useCallback(
+    async (customBasePrice?: number) => {
+      if (!isAdmin) {
+        toast.error('Unauthorized: Only administrators can start the Team Auction.');
+        return;
+      }
+      cancelAutoAdvance();
+      const base = Math.max(10, Math.round(Number(customBasePrice ?? auctionState?.teamBasePrice ?? DEFAULT_TEAM_BASE_PRICE)));
+      const targetTeam =
+        teams.find((t) => t.teamAuctionStatus === 'pending') ||
+        teams.find((t) => t.teamAuctionStatus === 'unsold') ||
+        currentTeam ||
+        teams[0] ||
+        null;
+      const nextBid =
+        targetTeam?.teamAuctionStatus === 'sold'
+          ? (targetTeam.teamSoldPrice ?? base)
+          : base;
+      const nextBidStatus: AuctionState['teamBidStatus'] =
+        targetTeam?.teamAuctionStatus === 'sold'
+          ? 'sold'
+          : targetTeam?.teamAuctionStatus === 'unsold'
+            ? 'unsold'
+            : 'idle';
+      const roundNum = Math.max(1, Number(auctionState?.teamAuctionRound || 1));
+
+      broadcastAuctionEvent('team_auction_phase_changed', {
+        phase: 'team',
+        teamBasePrice: base,
+        currentTeamId: targetTeam?.id || null,
+        currentTeamBid: nextBid,
+        teamBidStatus: nextBidStatus,
+      });
+
+      await persistTeamAuctionStateDoc(
+        {
+          auction_phase: 'team',
+          team_base_price: base,
+          team_auction_round: roundNum,
+          current_team_id: targetTeam?.id || null,
+          current_team_bid: nextBid,
+          team_bid_status: nextBidStatus,
+        },
+        {
+          auctionPhase: 'team',
+          teamBasePrice: base,
+          teamAuctionRound: roundNum,
+          currentTeamId: targetTeam?.id || null,
+          currentTeamBid: nextBid,
+          teamBidStatus: nextBidStatus,
+        },
+      );
+      toast.success(`🏆 Team Auction Started (Round #${roundNum})!`);
+    },
+    [isAdmin, cancelAutoAdvance, auctionState?.teamBasePrice, auctionState?.teamAuctionRound, teams, currentTeam, broadcastAuctionEvent, persistTeamAuctionStateDoc],
+  );
+
+  const startPlayerAuctionPhase = useCallback(async () => {
+    if (!isAdmin) {
+      toast.error('Unauthorized: Only administrators can start the Player Auction.');
+      return;
+    }
+    const nextPendingPlayer =
+      currentPlayer && currentPlayer.auctionStatus === 'pending'
+        ? currentPlayer
+        : playerPool.find((p) => p.auctionStatus === 'pending') || currentPlayer || playerPool[0] || null;
+
+    broadcastAuctionEvent('team_auction_phase_changed', {
+      phase: 'player',
+    });
+
+    const fields: Record<string, any> = { auction_phase: 'player' };
+    const localPatch: Partial<AuctionState> = { auctionPhase: 'player' };
+
+    if (nextPendingPlayer && nextPendingPlayer.id !== currentPlayer?.id) {
+      setCurrentPlayer(nextPendingPlayer);
+      fields.current_player_id = nextPendingPlayer.id;
+      fields.current_bid = nextPendingPlayer.basePrice || 100;
+      fields.highest_bidder_team_id = null;
+      fields.status = 'idle';
+      localPatch.currentPlayerId = nextPendingPlayer.id;
+      localPatch.currentBid = nextPendingPlayer.basePrice || 100;
+      localPatch.highestBidderTeamId = null;
+      localPatch.status = 'idle';
+      try {
+        localStorage.setItem(`kapl_auction_active_player_${tournamentId}`, nextPendingPlayer.id);
+      } catch {}
+    }
+
+    await persistTeamAuctionStateDoc(fields, localPatch);
+    toast.success('🏏 Switched to Live Player Auction!');
+  }, [isAdmin, currentPlayer, playerPool, tournamentId, broadcastAuctionEvent, persistTeamAuctionStateDoc]);
+
+  const nextTeamInRound = useCallback(
+    async (direction: 'next' | 'prev' = 'next') => {
+      if (!isAdmin || !teams.length) return;
+      const pendingOrUnsold = teams.filter((t) => t.teamAuctionStatus === 'pending');
+      const queue = pendingOrUnsold.length > 0 ? pendingOrUnsold : teams;
+      const idx = queue.findIndex((t) => t.id === currentTeam?.id);
+      const nextIdx =
+        direction === 'next'
+          ? (idx >= 0 && idx < queue.length - 1 ? idx + 1 : 0)
+          : (idx > 0 ? idx - 1 : queue.length - 1);
+      const target = queue[nextIdx] || teams[0];
+      if (target) await spotlightTeam(target);
+    },
+    [isAdmin, teams, currentTeam?.id, spotlightTeam],
+  );
+
+  const syncTeamLiveBid = useCallback(
+    async (bidAmount: number, expectedTeamId?: string) => {
+      if (!isAdmin || !currentTeam) return;
+      if (expectedTeamId && currentTeam.id !== expectedTeamId) return;
+      if (currentTeam.teamAuctionStatus === 'sold') return;
+
+      const base = Math.max(10, Number(auctionState?.teamBasePrice || DEFAULT_TEAM_BASE_PRICE));
+      const sanitizedAmount = Math.max(base, Math.round(Number(bidAmount) || base));
+      const nextStatus: AuctionState['teamBidStatus'] = sanitizedAmount > base ? 'bidding' : 'idle';
+
+      broadcastAuctionEvent('team_auction_bid_placed', {
+        teamId: currentTeam.id,
+        amount: sanitizedAmount,
+        teamBidStatus: nextStatus,
+      });
+
+      await persistTeamAuctionStateDoc(
+        {
+          auction_phase: 'team',
+          current_team_id: currentTeam.id,
+          current_team_bid: sanitizedAmount,
+          team_bid_status: nextStatus,
+        },
+        {
+          auctionPhase: 'team',
+          currentTeamId: currentTeam.id,
+          currentTeamBid: sanitizedAmount,
+          teamBidStatus: nextStatus,
+        },
+      );
+    },
+    [isAdmin, currentTeam, auctionState?.teamBasePrice, broadcastAuctionEvent, persistTeamAuctionStateDoc],
+  );
+
+  const updateTeamBasePrice = useCallback(
+    async (newBasePrice: number) => {
+      if (!isAdmin) return;
+      const sanitizedBase = Math.max(10, Math.round(Number(newBasePrice) || DEFAULT_TEAM_BASE_PRICE));
+      const shouldLiftBid =
+        currentTeam &&
+        currentTeam.teamAuctionStatus !== 'sold' &&
+        auctionState?.teamBidStatus !== 'bidding';
+      const nextBid = shouldLiftBid
+        ? sanitizedBase
+        : Math.max(sanitizedBase, Number(auctionState?.currentTeamBid || sanitizedBase));
+
+      await persistTeamAuctionStateDoc(
+        {
+          team_base_price: sanitizedBase,
+          current_team_bid: nextBid,
+        },
+        {
+          teamBasePrice: sanitizedBase,
+          currentTeamBid: nextBid,
+        },
+      );
+      toast.info(`Team Base Price updated to ₹${sanitizedBase.toLocaleString('en-IN')}`);
+    },
+    [isAdmin, currentTeam, auctionState?.teamBidStatus, auctionState?.currentTeamBid, persistTeamAuctionStateDoc],
+  );
+
+  const adminDecideTeamSold = useCallback(
+    async (teamId: string, ownerName: string, soldPrice: number) => {
+      if (!isAdmin) {
+        toast.error('Unauthorized: Only administrators can finalize Team sales.');
+        return;
+      }
+      const cleanOwner = ownerName.trim();
+      if (!cleanOwner) {
+        toast.error('Please enter the winning Owner name');
+        return;
+      }
+      const targetTeam = teams.find((t) => t.id === teamId) || currentTeam;
+      if (!targetTeam) return;
+
+      const base = Math.max(10, Number(auctionState?.teamBasePrice || DEFAULT_TEAM_BASE_PRICE));
+      if (!Number.isFinite(soldPrice) || soldPrice < base) {
+        toast.error(`Winning bid must be at least Team Base Price (₹${base.toLocaleString('en-IN')}).`);
+        return;
+      }
+
+      const currentRound = Math.max(1, Number(auctionState?.teamAuctionRound || 1));
+      const nowIso = new Date().toISOString();
+
+      const updatedTeams = teams.map((t) =>
+        t.id === targetTeam.id
+          ? {
+              ...t,
+              ownerName: cleanOwner,
+              teamAuctionStatus: 'sold' as const,
+              teamSoldPrice: soldPrice,
+              teamAuctionRound: currentRound,
+            }
+          : t,
+      );
+
+      persistTeamsLocalAndEvent(updatedTeams, 'team_auction_sold', {
+        teamId: targetTeam.id,
+        ownerName: cleanOwner,
+        soldPrice,
+        round: currentRound,
+      });
+
+      lastCelebratedTeamSaleKeyRef.current = `${targetTeam.id}:${soldPrice}:${cleanOwner}`;
+      playAuctionGavel();
+      triggerQuickBurst();
+      toast.success(`🎉 FRANCHISE SOLD! ${targetTeam.name} acquired by ${cleanOwner} for ₹${soldPrice.toLocaleString('en-IN')}!`);
+
+      try {
+        const batch = writeBatch(firestore);
+        batch.set(
+          doc(firestore, 'teams', targetTeam.id),
+          stripUndefined({
+            id: targetTeam.id,
+            tournament_id: targetTeam.tournamentId || tournamentId,
+            name: targetTeam.name,
+            owner_name: cleanOwner,
+            team_auction_status: 'sold',
+            team_sold_price: soldPrice,
+            team_auction_round: currentRound,
+            updated_at: nowIso,
+          }),
+          { merge: true },
+        );
+        batch.set(
+          doc(firestore, 'auction_state', tournamentId),
+          stripUndefined({
+            id: auctionState?.id || tournamentId,
+            tournament_id: tournamentId,
+            auction_phase: 'team',
+            current_team_id: targetTeam.id,
+            current_team_bid: soldPrice,
+            team_bid_status: 'sold',
+            updated_at: nowIso,
+          }),
+          { merge: true },
+        );
+        await batch.commit();
+        setAuctionState((prev) => ({
+          ...(prev || createDefaultAuctionState(tournamentId)),
+          auctionPhase: 'team',
+          currentTeamId: targetTeam.id,
+          currentTeamBid: soldPrice,
+          teamBidStatus: 'sold',
+          updatedAt: nowIso,
+        }));
+      } catch (err: any) {
+        console.warn('Firestore team sale persistence notice:', formatFirestoreError(err));
+      }
+    },
+    [isAdmin, teams, currentTeam, auctionState?.teamBasePrice, auctionState?.teamAuctionRound, auctionState?.id, tournamentId, persistTeamsLocalAndEvent],
+  );
+
+  const adminDecideTeamUnsold = useCallback(
+    async (teamId: string) => {
+      if (!isAdmin) {
+        toast.error('Unauthorized: Only administrators can pass a team.');
+        return;
+      }
+      const targetTeam = teams.find((t) => t.id === teamId) || currentTeam;
+      if (!targetTeam) return;
+      const base = Math.max(10, Number(auctionState?.teamBasePrice || DEFAULT_TEAM_BASE_PRICE));
+      const nowIso = new Date().toISOString();
+
+      const updatedTeams = teams.map((t) =>
+        t.id === targetTeam.id
+          ? {
+              ...t,
+              ownerName: undefined,
+              teamAuctionStatus: 'unsold' as const,
+              teamSoldPrice: null,
+            }
+          : t,
+      );
+
+      persistTeamsLocalAndEvent(updatedTeams, 'team_auction_unsold', {
+        teamId: targetTeam.id,
+      });
+
+      toast.warning(`⏭️ ${targetTeam.name} passed to Next Round.`);
+
+      try {
+        const batch = writeBatch(firestore);
+        batch.set(
+          doc(firestore, 'teams', targetTeam.id),
+          {
+            owner_name: null,
+            team_auction_status: 'unsold',
+            team_sold_price: null,
+            updated_at: nowIso,
+          },
+          { merge: true },
+        );
+        batch.set(
+          doc(firestore, 'auction_state', tournamentId),
+          stripUndefined({
+            id: auctionState?.id || tournamentId,
+            tournament_id: tournamentId,
+            auction_phase: 'team',
+            current_team_id: targetTeam.id,
+            current_team_bid: base,
+            team_bid_status: 'unsold',
+            updated_at: nowIso,
+          }),
+          { merge: true },
+        );
+        await batch.commit();
+        setAuctionState((prev) => ({
+          ...(prev || createDefaultAuctionState(tournamentId)),
+          auctionPhase: 'team',
+          currentTeamId: targetTeam.id,
+          currentTeamBid: base,
+          teamBidStatus: 'unsold',
+          updatedAt: nowIso,
+        }));
+      } catch (err: any) {
+        console.warn('Firestore team unsold notice:', formatFirestoreError(err));
+      }
+    },
+    [isAdmin, teams, currentTeam, auctionState?.teamBasePrice, auctionState?.id, tournamentId, persistTeamsLocalAndEvent],
+  );
+
+  const revertTeamAuctionStatus = useCallback(
+    async (teamId: string) => {
+      if (!isAdmin) return;
+      const targetTeam = teams.find((t) => t.id === teamId);
+      if (!targetTeam) return;
+      const base = Math.max(10, Number(auctionState?.teamBasePrice || DEFAULT_TEAM_BASE_PRICE));
+      const nowIso = new Date().toISOString();
+
+      const updatedTeams = teams.map((t) =>
+        t.id === targetTeam.id
+          ? {
+              ...t,
+              ownerName: undefined,
+              teamAuctionStatus: 'pending' as const,
+              teamSoldPrice: null,
+            }
+          : t,
+      );
+
+      persistTeamsLocalAndEvent(updatedTeams, 'team_auction_revert', {
+        teamId: targetTeam.id,
+      });
+
+      try {
+        const batch = writeBatch(firestore);
+        batch.set(
+          doc(firestore, 'teams', targetTeam.id),
+          {
+            owner_name: null,
+            owner_email: null,
+            owner_emails: [],
+            owner_user_id: null,
+            team_auction_status: 'pending',
+            team_sold_price: null,
+            updated_at: nowIso,
+          },
+          { merge: true },
+        );
+        batch.set(
+          doc(firestore, 'auction_state', tournamentId),
+          stripUndefined({
+            id: auctionState?.id || tournamentId,
+            tournament_id: tournamentId,
+            auction_phase: 'team',
+            current_team_id: targetTeam.id,
+            current_team_bid: base,
+            team_bid_status: 'idle',
+            updated_at: nowIso,
+          }),
+          { merge: true },
+        );
+        await batch.commit();
+        setAuctionState((prev) => ({
+          ...(prev || createDefaultAuctionState(tournamentId)),
+          auctionPhase: 'team',
+          currentTeamId: targetTeam.id,
+          currentTeamBid: base,
+          teamBidStatus: 'idle',
+          updatedAt: nowIso,
+        }));
+        toast.info(`↩️ ${targetTeam.name} ownership reverted for re-auction.`);
+      } catch (err: any) {
+        console.warn('Firestore team revert notice:', formatFirestoreError(err));
+      }
+    },
+    [isAdmin, teams, auctionState?.teamBasePrice, auctionState?.id, tournamentId, persistTeamsLocalAndEvent],
+  );
+
+  const startNextTeamAuctionRound = useCallback(async () => {
+    if (!isAdmin) {
+      toast.error('Unauthorized: Only administrators can start the next round.');
+      return;
+    }
+    const unsoldTeams = teams.filter((t) => t.teamAuctionStatus === 'unsold');
+    const pendingTeams = teams.filter((t) => t.teamAuctionStatus === 'pending');
+    const eligible = unsoldTeams.length > 0 ? unsoldTeams : pendingTeams;
+
+    if (eligible.length === 0) {
+      toast.success('🏆 All teams already have assigned Owners! Ready to start Player Auction.');
+      return;
+    }
+
+    const nextRound = Math.max(1, Number(auctionState?.teamAuctionRound || 1)) + 1;
+    const base = Math.max(10, Number(auctionState?.teamBasePrice || DEFAULT_TEAM_BASE_PRICE));
+    const eligibleIds = new Set(eligible.map((t) => t.id));
+    const firstTeam = eligible[0];
+    const nowIso = new Date().toISOString();
+
+    const updatedTeams = teams.map((t) =>
+      eligibleIds.has(t.id)
+        ? {
+            ...t,
+            ownerName: undefined,
+            teamAuctionStatus: 'pending' as const,
+            teamSoldPrice: null,
+            teamAuctionRound: nextRound,
+          }
+        : t,
+    );
+
+    persistTeamsLocalAndEvent(updatedTeams, 'team_auction_next_round', {
+      round: nextRound,
+      promotedTeamIds: Array.from(eligibleIds),
+      firstTeamId: firstTeam.id,
+    });
+
+    try {
+      const batch = writeBatch(firestore);
+      for (const t of eligible) {
+        batch.set(
+          doc(firestore, 'teams', t.id),
+          {
+            owner_name: null,
+            team_auction_status: 'pending',
+            team_sold_price: null,
+            team_auction_round: nextRound,
+            updated_at: nowIso,
+          },
+          { merge: true },
+        );
+      }
+      batch.set(
+        doc(firestore, 'auction_state', tournamentId),
+        stripUndefined({
+          id: auctionState?.id || tournamentId,
+          tournament_id: tournamentId,
+          auction_phase: 'team',
+          team_auction_round: nextRound,
+          current_team_id: firstTeam.id,
+          current_team_bid: base,
+          team_bid_status: 'idle',
+          updated_at: nowIso,
+        }),
+        { merge: true },
+      );
+      await batch.commit();
+      setAuctionState((prev) => ({
+        ...(prev || createDefaultAuctionState(tournamentId)),
+        auctionPhase: 'team',
+        teamAuctionRound: nextRound,
+        currentTeamId: firstTeam.id,
+        currentTeamBid: base,
+        teamBidStatus: 'idle',
+        updatedAt: nowIso,
+      }));
+      toast.success(`⚡ Team Auction Round #${nextRound} started with ${eligible.length} franchise(s)!`);
+    } catch (err: any) {
+      console.warn('Firestore next team round notice:', formatFirestoreError(err));
+    }
+  }, [isAdmin, teams, auctionState?.teamAuctionRound, auctionState?.teamBasePrice, auctionState?.id, tournamentId, persistTeamsLocalAndEvent]);
+
+  const resetTeamAuction = useCallback(async () => {
+    if (!isAdmin) {
+      toast.error('Unauthorized: Only administrators can reset the Team Auction.');
+      return;
+    }
+    const base = Math.max(10, Number(auctionState?.teamBasePrice || DEFAULT_TEAM_BASE_PRICE));
+    const firstTeam = teams[0] || null;
+    const nowIso = new Date().toISOString();
+
+    const updatedTeams = teams.map((t) => ({
+      ...t,
+      ownerName: undefined,
+      ownerEmail: null,
+      ownerEmails: [],
+      ownerUserId: null,
+      teamAuctionStatus: 'pending' as const,
+      teamSoldPrice: null,
+      teamAuctionRound: 1,
+    }));
+
+    persistTeamsLocalAndEvent(updatedTeams, 'team_auction_reset', {
+      firstTeamId: firstTeam?.id || null,
+    });
+
+    try {
+      const batch = writeBatch(firestore);
+      for (const t of teams) {
+        batch.set(
+          doc(firestore, 'teams', t.id),
+          {
+            owner_name: null,
+            owner_email: null,
+            owner_emails: [],
+            owner_user_id: null,
+            team_auction_status: 'pending',
+            team_sold_price: null,
+            team_auction_round: 1,
+            updated_at: nowIso,
+          },
+          { merge: true },
+        );
+      }
+      batch.set(
+        doc(firestore, 'auction_state', tournamentId),
+        stripUndefined({
+          id: auctionState?.id || tournamentId,
+          tournament_id: tournamentId,
+          team_auction_round: 1,
+          current_team_id: firstTeam?.id || null,
+          current_team_bid: base,
+          team_bid_status: 'idle',
+          updated_at: nowIso,
+        }),
+        { merge: true },
+      );
+      await batch.commit();
+      setAuctionState((prev) => ({
+        ...(prev || createDefaultAuctionState(tournamentId)),
+        teamAuctionRound: 1,
+        currentTeamId: firstTeam?.id || null,
+        currentTeamBid: base,
+        teamBidStatus: 'idle',
+        updatedAt: nowIso,
+      }));
+      toast.info('🔄 Team ownership bids reset to Round #1 (Marquee players & ₹9,000 purses preserved).');
+    } catch (err: any) {
+      console.warn('Firestore reset team auction notice:', formatFirestoreError(err));
+    }
+  }, [isAdmin, teams, auctionState?.teamBasePrice, auctionState?.id, tournamentId, persistTeamsLocalAndEvent]);
+
   return {
     tournamentId,
     setTournamentId: setTournamentIdAndReset,
     auctionState,
     currentPlayer,
     setCurrentPlayer,
+    currentTeam,
     playerPool,
     teams,
     isLoading,
@@ -2493,6 +3353,17 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
     addPlayerToAuction,
     removePlayerFromAuction,
     startAcceleratedUnsoldRound,
+    startTeamAuctionPhase,
+    startPlayerAuctionPhase,
+    spotlightTeam,
+    nextTeamInRound,
+    syncTeamLiveBid,
+    updateTeamBasePrice,
+    adminDecideTeamSold,
+    adminDecideTeamUnsold,
+    revertTeamAuctionStatus,
+    startNextTeamAuctionRound,
+    resetTeamAuction,
     autoAdvanceCountdown,
     cancelAutoAdvance,
     isAutoAdvanceEnabled,

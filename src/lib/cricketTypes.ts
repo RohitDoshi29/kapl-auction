@@ -98,6 +98,7 @@ export interface PlayerRecord {
   playerNotes?: string;
   pastAchievements?: string;
   bio?: string;
+  isMarquee?: boolean;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -109,6 +110,9 @@ export interface BidHistoryEntry {
   timestamp: string;
 }
 
+export type AuctionPhase = 'player' | 'team';
+export type TeamAuctionStatus = 'pending' | 'sold' | 'unsold';
+
 export interface AuctionState {
   id: string;
   tournamentId: string;
@@ -119,6 +123,12 @@ export interface AuctionState {
   status: 'idle' | 'bidding' | 'fair_warning' | 'sold' | 'unsold' | 'completed' | 'paused';
   timerEndsAt?: string | null;
   updatedAt?: string;
+  auctionPhase?: AuctionPhase;
+  teamBasePrice?: number;
+  teamAuctionRound?: number;
+  currentTeamId?: string | null;
+  currentTeamBid?: number;
+  teamBidStatus?: 'idle' | 'bidding' | 'sold' | 'unsold';
 }
 
 export interface Player {
@@ -131,6 +141,7 @@ export interface Player {
   basePrice?: number;
   soldPrice?: number | null;
   auctionStatus?: AuctionStatus;
+  isMarquee?: boolean;
 }
 
 export interface Team {
@@ -154,6 +165,12 @@ export interface Team {
   ownerUserId?: string | null;
   captainName?: string;
   captainPlayerId?: string | null;
+  // Team Auction & Marquee designation
+  marqueePlayerId?: string | null;
+  marqueePlayerName?: string | null;
+  teamAuctionStatus?: TeamAuctionStatus;
+  teamSoldPrice?: number | null;
+  teamAuctionRound?: number;
 }
 
 export type DismissalType =

@@ -1,6 +1,34 @@
 import { FileText, Trophy } from 'lucide-react';
-import { PlayerRecord } from '@/lib/cricketTypes';
+import { PlayerRecord, PlayerRole } from '@/lib/cricketTypes';
 import { formatMultilineInline } from '@/lib/utils';
+import { Badge } from '@/components/ui/badge';
+
+const ROLE_BADGE_MAP: Record<PlayerRole, { label: string; className: string }> = {
+  all_rounder: {
+    label: '👑 ALL-ROUNDER',
+    className: 'bg-amber-500/20 text-amber-400 border border-amber-500/30 font-bold',
+  },
+  batter: {
+    label: '🏏 BATTER',
+    className: 'bg-blue-500/20 text-blue-400 border border-blue-500/30 font-bold',
+  },
+  bowler: {
+    label: '⚡ BOWLER',
+    className: 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 font-bold',
+  },
+  wicket_keeper: {
+    label: '🧤 WICKET-KEEPER',
+    className: 'bg-purple-500/20 text-purple-400 border border-purple-500/30 font-bold',
+  },
+};
+
+/**
+ * Renders a consistent styled role pill across auction stages and Big Screen TV.
+ */
+export function PlayerRoleBadge({ role }: { role?: PlayerRole | null }) {
+  const cfg = ROLE_BADGE_MAP[role || 'all_rounder'] || ROLE_BADGE_MAP.all_rounder;
+  return <Badge className={cfg.className}>{cfg.label}</Badge>;
+}
 
 interface PlayerHighlightsProps {
   player: Pick<PlayerRecord, 'playerNotes' | 'pastAchievements' | 'bio'>;

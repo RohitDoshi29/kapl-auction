@@ -787,7 +787,14 @@ export function AdminAuctionDesk({
                           </AvatarFallback>
                         </Avatar>
                         <div className="min-w-0">
-                          <p className="font-bold text-sm text-foreground truncate">{p.name}</p>
+                          <p className="font-bold text-sm text-foreground truncate flex items-center gap-1.5">
+                            <span className="truncate">{p.name}</span>
+                            {p.isMarquee && (
+                              <Badge className="bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[9px] font-black px-1.5 py-0 shrink-0">
+                                ⭐ MARQUEE
+                              </Badge>
+                            )}
+                          </p>
                           <p className="text-[11px] text-muted-foreground capitalize truncate">
                             {formatPlayerRole(p.role)} • Base {formatMoney(p.basePrice)}
                           </p>
@@ -914,7 +921,14 @@ export function AdminAuctionDesk({
                               </AvatarFallback>
                             </Avatar>
                             <div>
-                              <span className="font-bold text-foreground block text-xs">{p.name}</span>
+                              <span className="font-bold text-foreground flex items-center gap-1.5 text-xs">
+                                <span>{p.name}</span>
+                                {p.isMarquee && (
+                                  <Badge className="bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[9px] font-black px-1.5 py-0">
+                                    ⭐ MARQUEE
+                                  </Badge>
+                                )}
+                              </span>
                               <span className="text-[10px] text-muted-foreground block">
                                 {getPlayerStatusLabel(p.playerStatus, p.experience)}
                                 {formatPlayerExperience(p.experience) ? ` • ${formatPlayerExperience(p.experience)}` : ''}

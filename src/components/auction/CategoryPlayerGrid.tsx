@@ -251,10 +251,15 @@ export function CategoryPlayerGrid({
                       </Avatar>
 
                       <div className="min-w-0">
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex items-center gap-1.5 flex-wrap">
                           <span className="font-bold text-sm text-foreground truncate">
                             {player.name}
                           </span>
+                          {player.isMarquee && (
+                            <Badge className="bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[9px] font-black px-1.5 py-0">
+                              ⭐ MARQUEE
+                            </Badge>
+                          )}
                           {player.jerseyNumber && (
                             <span className="text-[10px] text-muted-foreground font-mono">
                               #{player.jerseyNumber}
