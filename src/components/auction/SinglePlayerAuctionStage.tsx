@@ -73,6 +73,8 @@ interface SinglePlayerAuctionStageProps {
   salesHistory?: AuctionSaleLog[];
   autoAdvanceCountdown?: number | null;
   onCancelAutoAdvance?: () => void;
+  onOpenTv?: () => void;
+  onDraftBidChange?: (targetId: string, amount: number) => void;
 }
 
 export function SinglePlayerAuctionStage({
@@ -99,6 +101,8 @@ export function SinglePlayerAuctionStage({
   salesHistory = [],
   autoAdvanceCountdown = null,
   onCancelAutoAdvance,
+  onOpenTv,
+  onDraftBidChange,
 }: SinglePlayerAuctionStageProps) {
   const { user } = useAuth();
   const cleanUserEmail = user?.email?.toLowerCase().trim();
@@ -222,6 +226,11 @@ export function SinglePlayerAuctionStage({
   const assignedTeam = (teams || []).find((t) => t.id === player?.teamId);
   const isSold = player?.auctionStatus === 'sold';
   const isUnsold = player?.auctionStatus === 'unsold';
+
+  useEffect(() => {
+    if (!player || isSold) return;
+    onDraftBidChange?.(player.id, soldAmount);
+  }, [player, isSold, soldAmount, onDraftBidChange]);
 
   const getRoleBadge = (role: PlayerRole) => {
     switch (role) {
@@ -471,7 +480,7 @@ export function SinglePlayerAuctionStage({
           <Button
             variant="outline"
             size="sm"
-            onClick={() => setIsProjectorMode(true)}
+            onClick={() => (onOpenTv ? onOpenTv() : setIsProjectorMode(true))}
             className="h-8 text-xs font-bold gap-1.5 border-amber-500/30 text-amber-400 hover:bg-amber-500/10"
           >
             <Tv className="w-3.5 h-3.5 text-amber-400" />
@@ -1321,31 +1330,33 @@ export function SinglePlayerAuctionStage({
         </Card>
       )}
 
-      {/* 6. PROJECTOR / BIG SCREEN TV MODE (FOR STADIUM & HALL SCREENS) */}
-      <BigScreenTvStage
-        isOpen={isProjectorMode}
-        dialogRef={tvDialogRef}
-        onClose={() => setIsProjectorMode(false)}
-        isTvFullscreen={isTvFullscreen}
-        onToggleFullscreen={toggleTvFullscreen}
-        player={player}
-        playerPool={playerPool}
-        teams={teams}
-        tournamentId={tournamentId}
-        selectedCategory={selectedCategory}
-        selectedAgeGroup={selectedAgeGroup}
-        currentBid={
-          !activeStatePlayerId || activeStatePlayerId === player.id ? currentBid : undefined
-        }
-        auctionStatus={
-          !activeStatePlayerId || activeStatePlayerId === player.id ? auctionStatus : undefined
-        }
-        isAdmin={isAdmin}
-        onPrev={onPrev}
-        onNext={onNext}
-        salesHistory={salesHistory}
-        getRoleBadge={getRoleBadge}
-      />
+      {/* 6. PROJECTOR / BIG SCREEN TV MODE (fallback when rendered standalone) */}
+      {!onOpenTv && (
+        <BigScreenTvStage
+          isOpen={isProjectorMode}
+          dialogRef={tvDialogRef}
+          onClose={() => setIsProjectorMode(false)}
+          isTvFullscreen={isTvFullscreen}
+          onToggleFullscreen={toggleTvFullscreen}
+          player={player}
+          playerPool={playerPool}
+          teams={teams}
+          tournamentId={tournamentId}
+          selectedCategory={selectedCategory}
+          selectedAgeGroup={selectedAgeGroup}
+          currentBid={
+            !activeStatePlayerId || activeStatePlayerId === player.id ? currentBid : undefined
+          }
+          auctionStatus={
+            !activeStatePlayerId || activeStatePlayerId === player.id ? auctionStatus : undefined
+          }
+          isAdmin={isAdmin}
+          onPrev={onPrev}
+          onNext={onNext}
+          salesHistory={salesHistory}
+          getRoleBadge={getRoleBadge}
+        />
+      )}
     </div>
   );
 }

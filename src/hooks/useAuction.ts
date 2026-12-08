@@ -1155,7 +1155,14 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
           setTeams((prev) => {
             const updated = prev.map((t) =>
               t.id === envelope.teamId && t.teamAuctionStatus !== 'sold'
-                ? { ...t, teamLastBid: envelope.amount }
+                ? {
+                    ...t,
+                    teamLastBid: envelope.amount,
+                    teamAuctionStatus:
+                      envelope.teamBidStatus === 'bidding' && t.teamAuctionStatus === 'unsold'
+                        ? ('pending' as const)
+                        : t.teamAuctionStatus,
+                  }
                 : t,
             );
             try {
@@ -2946,15 +2953,34 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
       const base = Math.max(10, Number(auctionState?.teamBasePrice || DEFAULT_TEAM_BASE_PRICE));
       const sanitizedAmount = Math.max(base, Math.round(Number(bidAmount) || base));
       const nextStatus: AuctionState['teamBidStatus'] = sanitizedAmount > base ? 'bidding' : 'idle';
+      const reopenedFromUnsold = currentTeam.teamAuctionStatus === 'unsold' && sanitizedAmount > base;
 
       const updatedTeams = teams.map((t) =>
-        t.id === currentTeam.id ? { ...t, teamLastBid: sanitizedAmount } : t,
+        t.id === currentTeam.id
+          ? {
+              ...t,
+              teamLastBid: sanitizedAmount,
+              teamAuctionStatus: reopenedFromUnsold ? ('pending' as const) : t.teamAuctionStatus,
+            }
+          : t,
       );
       persistTeamsLocalAndEvent(updatedTeams, 'team_auction_bid_placed', {
         teamId: currentTeam.id,
         amount: sanitizedAmount,
         teamBidStatus: nextStatus,
       });
+
+      if (reopenedFromUnsold) {
+        setDoc(
+          doc(firestore, 'teams', currentTeam.id),
+          {
+            team_auction_status: 'pending',
+            team_last_bid: sanitizedAmount,
+            updated_at: new Date().toISOString(),
+          },
+          { merge: true },
+        ).catch(() => {});
+      }
 
       await persistTeamAuctionStateDoc(
         {

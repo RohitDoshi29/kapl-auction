@@ -75,6 +75,8 @@ interface TeamAuctionStageProps {
   onStartNextRound?: () => Promise<void> | void;
   onResetTeamAuction?: () => Promise<void> | void;
   onStartPlayerAuction?: () => Promise<void> | void;
+  onOpenTv?: () => void;
+  onDraftTeamBidChange?: (targetId: string, amount: number) => void;
 }
 
 const renderRoleBadge = (role: PlayerRole) => <PlayerRoleBadge role={role} />;
@@ -107,6 +109,8 @@ export function TeamAuctionStage({
   onStartNextRound,
   onResetTeamAuction,
   onStartPlayerAuction,
+  onOpenTv,
+  onDraftTeamBidChange,
 }: TeamAuctionStageProps) {
   const ownerInputId = useId();
   const basePriceInputId = useId();
@@ -201,22 +205,29 @@ export function TeamAuctionStage({
 
   const hasCarriedBid = Boolean(currentTeam?.teamLastBid && currentTeam.teamLastBid > teamBasePrice);
 
-  const isLiveBidding = Boolean(
-    currentTeam &&
-      !isTeamSold &&
-      !isTeamUnsold &&
-      (hasCarriedBid ||
-        (typeof currentTeamBid === 'number' &&
-          activeStateTeamId === currentTeam.id &&
-          (teamBidStatus === 'bidding' || currentTeamBid > teamBasePrice))),
-  );
-
   const displayedBid =
     isTeamSold
       ? (currentTeam?.teamSoldPrice ?? bidAmount)
       : activeStateTeamId === currentTeam?.id && typeof currentTeamBid === 'number' && currentTeamBid > 0
         ? Math.max(effectiveLotFloorBid, currentTeamBid)
         : effectiveLotFloorBid;
+
+  const liveNumericBid = isTeamSold
+    ? (currentTeam?.teamSoldPrice ?? displayedBid)
+    : Math.max(displayedBid, Number(bidAmount) || 0);
+
+  const isLiveBidding = Boolean(
+    currentTeam &&
+      !isTeamSold &&
+      (hasCarriedBid ||
+        liveNumericBid > teamBasePrice ||
+        (activeStateTeamId === currentTeam.id && teamBidStatus === 'bidding')),
+  );
+
+  useEffect(() => {
+    if (!currentTeam || isTeamSold) return;
+    onDraftTeamBidChange?.(currentTeam.id, liveNumericBid);
+  }, [currentTeam, isTeamSold, liveNumericBid, onDraftTeamBidChange]);
 
   const handleApplyBasePrice = async () => {
     const parsed = Math.round(Number(basePriceDraft) || 0);
@@ -319,7 +330,7 @@ export function TeamAuctionStage({
               type="button"
               variant="outline"
               size="sm"
-              onClick={() => setIsProjectorMode(true)}
+              onClick={() => (onOpenTv ? onOpenTv() : setIsProjectorMode(true))}
               className="h-9 text-xs font-bold gap-1.5 border-amber-500/40 text-amber-300 hover:bg-amber-500/15"
             >
               <Tv className="w-3.5 h-3.5 text-amber-400" />
@@ -527,6 +538,11 @@ export function TeamAuctionStage({
                       Won at {formatMoney(currentTeam.teamSoldPrice ?? displayedBid)}
                     </span>
                   </div>
+                ) : isLiveBidding ? (
+                  <Badge className="bg-amber-500/15 text-amber-300 border border-amber-500/40 px-3 py-1 text-xs font-black shrink-0 self-start sm:self-center gap-1.5">
+                    <Radio className="w-3.5 h-3.5 text-red-400 animate-pulse" />
+                    LIVE TEAM BIDDING
+                  </Badge>
                 ) : isTeamUnsold ? (
                   <Badge variant="destructive" className="px-3.5 py-1.5 text-xs font-black shrink-0 self-start sm:self-center">
                     PASSED TO ROUND #{teamAuctionRound + 1}
@@ -613,7 +629,7 @@ export function TeamAuctionStage({
                         : 'OPENING RESERVE BID'}
                   </span>
                   <span className="block text-3xl sm:text-4xl font-mono font-black text-amber-400">
-                    {formatMoney(displayedBid)}
+                    {formatMoney(liveNumericBid)}
                   </span>
                 </div>
               </div>
@@ -762,7 +778,9 @@ export function TeamAuctionStage({
                         <span className="text-xs font-mono font-bold text-amber-400 shrink-0">
                           {sold && t.teamSoldPrice
                             ? formatMoney(t.teamSoldPrice)
-                            : formatMoney(Math.max(teamBasePrice, Number(t.teamLastBid ?? 0)))}
+                            : t.id === currentTeam?.id
+                              ? formatMoney(liveNumericBid)
+                              : formatMoney(Math.max(teamBasePrice, Number(t.teamLastBid ?? 0)))}
                         </span>
                       </div>
                     );
@@ -841,11 +859,13 @@ export function TeamAuctionStage({
                     <p className="text-[11px] text-muted-foreground truncate">
                       {isSold
                         ? `👑 Owner: ${team.ownerName} (${formatMoney(team.teamSoldPrice ?? teamBasePrice)})`
-                        : isUnsold
-                          ? `⏭️ Passed @ ${formatMoney(Math.max(teamBasePrice, Number(team.teamLastBid ?? 0)))} -> Round #${teamAuctionRound + 1}`
-                          : team.teamLastBid && team.teamLastBid > teamBasePrice
-                            ? `🔥 Carried Bid: ${formatMoney(team.teamLastBid)}`
-                            : `Player Purse Ready: ${formatMoney(team.remainingPurse ?? 10000)}`}
+                        : isSelected && liveNumericBid > teamBasePrice
+                          ? `🔥 Live Bid: ${formatMoney(liveNumericBid)}`
+                          : isUnsold
+                            ? `⏭️ Passed @ ${formatMoney(Math.max(teamBasePrice, Number(team.teamLastBid ?? 0)))} -> Round #${teamAuctionRound + 1}`
+                            : team.teamLastBid && team.teamLastBid > teamBasePrice
+                              ? `🔥 Carried Bid: ${formatMoney(team.teamLastBid)}`
+                              : `Player Purse Ready: ${formatMoney(team.remainingPurse ?? 10000)}`}
                     </p>
                   </div>
                 </button>
@@ -855,29 +875,31 @@ export function TeamAuctionStage({
         </CardContent>
       </Card>
 
-      {/* 4. TEAM AUCTION BIG SCREEN TV STAGE */}
-      <BigScreenTvStage
-        isOpen={isProjectorMode}
-        dialogRef={tvDialogRef}
-        onClose={() => setIsProjectorMode(false)}
-        isTvFullscreen={isTvFullscreen}
-        onToggleFullscreen={toggleTvFullscreen}
-        player={null}
-        playerPool={playerPool}
-        teams={teams}
-        tournamentId={tournamentId}
-        auctionPhase="team"
-        currentTeam={currentTeam}
-        teamBasePrice={teamBasePrice}
-        teamAuctionRound={teamAuctionRound}
-        currentTeamBid={displayedBid}
-        teamBidStatus={teamBidStatus}
-        isAdmin={isAdmin}
-        onPrev={onPrevTeam}
-        onNext={onNextTeam}
-        salesHistory={salesHistory}
-        getRoleBadge={renderRoleBadge}
-      />
+      {/* 4. TEAM AUCTION BIG SCREEN TV STAGE (fallback when opened standalone) */}
+      {!onOpenTv && (
+        <BigScreenTvStage
+          isOpen={isProjectorMode}
+          dialogRef={tvDialogRef}
+          onClose={() => setIsProjectorMode(false)}
+          isTvFullscreen={isTvFullscreen}
+          onToggleFullscreen={toggleTvFullscreen}
+          player={null}
+          playerPool={playerPool}
+          teams={teams}
+          tournamentId={tournamentId}
+          auctionPhase="team"
+          currentTeam={currentTeam}
+          teamBasePrice={teamBasePrice}
+          teamAuctionRound={teamAuctionRound}
+          currentTeamBid={liveNumericBid}
+          teamBidStatus={isLiveBidding ? 'bidding' : teamBidStatus}
+          isAdmin={isAdmin}
+          onPrev={onPrevTeam}
+          onNext={onNextTeam}
+          salesHistory={salesHistory}
+          getRoleBadge={renderRoleBadge}
+        />
+      )}
     </div>
   );
 }

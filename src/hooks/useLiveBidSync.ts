@@ -100,6 +100,7 @@ function useTargetLiveBidSync({
   const syncImmediately = useCallback(
     (nextAmount: number) => {
       cancelPendingSync();
+      isEditingRef.current = false;
       if (!targetId || isSold) return;
       const sanitized = Math.max(basePrice, Math.round(nextAmount || 0));
       setAmountAndRef(sanitized);

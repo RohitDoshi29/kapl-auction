@@ -14,6 +14,7 @@ import { Users, Wallet, Target, TrendingUp, Crown, BarChart3, Activity, Zap, Pie
 import { toast } from 'sonner';
 import { isEmailTeamOwner } from '@/lib/utils';
 import { SinglePlayerAuctionStage } from '@/components/auction/SinglePlayerAuctionStage';
+import { TeamAuctionStage } from '@/components/auction/TeamAuctionStage';
 import { CategoryPlayerGrid } from '@/components/auction/CategoryPlayerGrid';
 import { OwnerAnalyticsHub } from '@/components/owner/OwnerAnalyticsHub';
 
@@ -52,6 +53,7 @@ export default function OwnerDashboard() {
   const navigate = useNavigate();
   const {
     currentPlayer,
+    currentTeam,
     teams: auctionTeams,
     salesHistory,
     playerPool,
@@ -334,7 +336,21 @@ export default function OwnerDashboard() {
 
             {/* 1. SPOTLIGHT / LIVE AUCTION STAGE TAB (Read-only live broadcast for Franchise Owner) */}
             <TabsContent value="spotlight" className="space-y-6">
-              {currentPlayer ? (
+              {auctionState?.auctionPhase === 'team' ? (
+                <TeamAuctionStage
+                  teams={auctionTeams}
+                  playerPool={playerPool}
+                  currentTeam={currentTeam}
+                  tournamentId={activeTournamentId}
+                  isAdmin={false}
+                  teamBasePrice={auctionState?.teamBasePrice}
+                  teamAuctionRound={auctionState?.teamAuctionRound}
+                  currentTeamBid={auctionState?.currentTeamBid}
+                  teamBidStatus={auctionState?.teamBidStatus}
+                  activeStateTeamId={auctionState?.currentTeamId}
+                  salesHistory={salesHistory}
+                />
+              ) : currentPlayer ? (
                 <SinglePlayerAuctionStage
                   player={currentPlayer}
                   playerPool={playerPool}
@@ -342,6 +358,8 @@ export default function OwnerDashboard() {
                   isAdmin={false}
                   tournamentId={activeTournamentId}
                   currentBid={auctionState?.currentBid}
+                  activeStatePlayerId={auctionState?.currentPlayerId}
+                  auctionStatus={auctionState?.status}
                   highestBidderTeamId={auctionState?.highestBidderTeamId}
                   salesHistory={salesHistory}
                 />

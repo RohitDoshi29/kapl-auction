@@ -168,11 +168,7 @@ export function BigScreenTvStage({
   const isTeamLiveBidding = Boolean(
     activeTeam &&
       !isTeamLotSold &&
-      !isTeamLotUnsold &&
-      (liveTeamBidAmount > teamBasePrice ||
-        (typeof currentTeamBid === 'number' &&
-          currentTeamBid > 0 &&
-          (teamBidStatus === 'bidding' || currentTeamBid > teamBasePrice))),
+      (liveTeamBidAmount > teamBasePrice || teamBidStatus === 'bidding'),
   );
 
   const teamStats = useMemo(() => {
@@ -441,6 +437,11 @@ export function BigScreenTvStage({
                           </span>
                         </div>
                         <Crown className="w-5 h-5 sm:w-6 sm:h-6 text-yellow-300 shrink-0 hidden sm:block" />
+                      </div>
+                    ) : isTeamLiveBidding ? (
+                      <div className="inline-flex items-center gap-2 bg-amber-500/15 border border-amber-400/50 text-amber-300 px-4 py-1.5 rounded-full font-black text-xs sm:text-sm tracking-wider uppercase">
+                        <Radio className="w-3.5 h-3.5 text-red-400 animate-pulse" />
+                        TEAM AUCTION • ROUND #{teamAuctionRound}
                       </div>
                     ) : isTeamLotUnsold ? (
                       <div className="inline-flex items-center gap-2 bg-destructive text-destructive-foreground px-5 py-2 rounded-full font-black text-sm sm:text-lg shadow-lg">
@@ -924,7 +925,9 @@ export function BigScreenTvStage({
                         <span className="text-xs font-mono font-black text-amber-400 shrink-0">
                           {tSold && t.teamSoldPrice
                             ? formatMoney(t.teamSoldPrice)
-                            : formatMoney(Math.max(teamBasePrice, Number(t.teamLastBid ?? 0)))}
+                            : isCurrentSelected
+                              ? formatMoney(liveTeamBidAmount)
+                              : formatMoney(Math.max(teamBasePrice, Number(t.teamLastBid ?? 0)))}
                         </span>
                       </div>
                     );

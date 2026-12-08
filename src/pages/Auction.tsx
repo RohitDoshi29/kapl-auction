@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '@/contexts/AuthContext';
 import { useAuction } from '@/hooks/useAuction';
@@ -6,6 +6,8 @@ import { useTournament } from '@/contexts/TournamentContext';
 import { Header } from '@/components/cricket/Header';
 import { SinglePlayerAuctionStage } from '@/components/auction/SinglePlayerAuctionStage';
 import { TeamAuctionStage } from '@/components/auction/TeamAuctionStage';
+import { BigScreenTvStage } from '@/components/auction/BigScreenTvStage';
+import { PlayerRoleBadge } from '@/components/auction/PlayerHighlights';
 import { CategoryPlayerGrid } from '@/components/auction/CategoryPlayerGrid';
 import { TeamPurseList } from '@/components/auction/TeamPurseList';
 import { AdminAuctionDesk } from '@/components/auction/AdminAuctionDesk';
@@ -14,6 +16,7 @@ import { ClearPlayersDialog } from '@/components/auction/ClearPlayersDialog';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import type { PlayerRole } from '@/lib/cricketTypes';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -77,6 +80,87 @@ export default function Auction() {
 
   const isTeamAuctionPhase = auctionState?.auctionPhase === 'team';
   const [showEarlyPlayerStartDialog, setShowEarlyPlayerStartDialog] = useState(false);
+  const [isTvOpen, setIsTvOpen] = useState(false);
+  const [isTvFullscreen, setIsTvFullscreen] = useState(false);
+  const [draftTeamBid, setDraftTeamBid] = useState<{ targetId: string; amount: number } | null>(null);
+  const [draftPlayerBid, setDraftPlayerBid] = useState<{ targetId: string; amount: number } | null>(null);
+  const tvDialogRef = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    const dialog = tvDialogRef.current;
+    if (!dialog) return;
+    if (isTvOpen) {
+      if (!dialog.open) dialog.showModal();
+    } else {
+      if (document.fullscreenElement === dialog) {
+        document.exitFullscreen().catch(() => {});
+      }
+      if (dialog.open) dialog.close();
+    }
+  }, [isTvOpen]);
+
+  useEffect(() => {
+    const handleFullscreenChange = () => {
+      setIsTvFullscreen(document.fullscreenElement === tvDialogRef.current);
+    };
+    document.addEventListener('fullscreenchange', handleFullscreenChange);
+    return () => document.removeEventListener('fullscreenchange', handleFullscreenChange);
+  }, []);
+
+  const toggleTvFullscreen = async () => {
+    const dialog = tvDialogRef.current;
+    if (!dialog) return;
+    try {
+      if (document.fullscreenElement === dialog) {
+        await document.exitFullscreen();
+      } else if (dialog.requestFullscreen) {
+        await dialog.requestFullscreen();
+      }
+    } catch {
+      // Ignore fullscreen denial on unsupported browsers
+    }
+  };
+
+  const handleDraftTeamBidChange = useCallback((targetId: string, amount: number) => {
+    setDraftTeamBid((prev) =>
+      prev && prev.targetId === targetId && prev.amount === amount ? prev : { targetId, amount },
+    );
+  }, []);
+
+  const handleDraftPlayerBidChange = useCallback((targetId: string, amount: number) => {
+    setDraftPlayerBid((prev) =>
+      prev && prev.targetId === targetId && prev.amount === amount ? prev : { targetId, amount },
+    );
+  }, []);
+
+  const tvRoleBadge = useCallback((role: PlayerRole) => <PlayerRoleBadge role={role} />, []);
+
+  const resolvedTvTeamBid = (() => {
+    if (!currentTeam) return auctionState?.teamBasePrice ?? 1000;
+    if (currentTeam.teamAuctionStatus === 'sold' || currentTeam.ownerName) {
+      return currentTeam.teamSoldPrice ?? auctionState?.currentTeamBid ?? auctionState?.teamBasePrice ?? 1000;
+    }
+    const floor = Math.max(auctionState?.teamBasePrice ?? 1000, Number(currentTeam.teamLastBid ?? 0));
+    const synced =
+      auctionState?.currentTeamId === currentTeam.id && typeof auctionState?.currentTeamBid === 'number'
+        ? auctionState.currentTeamBid
+        : floor;
+    const draft = draftTeamBid?.targetId === currentTeam.id ? draftTeamBid.amount : floor;
+    return Math.max(floor, synced, draft);
+  })();
+
+  const resolvedTvPlayerBid = (() => {
+    if (!currentPlayer) return undefined;
+    if (currentPlayer.auctionStatus === 'sold') return currentPlayer.soldPrice ?? currentPlayer.basePrice;
+    const synced =
+      !auctionState?.currentPlayerId || auctionState.currentPlayerId === currentPlayer.id
+        ? auctionState?.currentBid
+        : undefined;
+    const draft = draftPlayerBid?.targetId === currentPlayer.id ? draftPlayerBid.amount : undefined;
+    if (typeof draft === 'number' && typeof synced === 'number') return Math.max(synced, draft);
+    return draft ?? synced;
+  })();
+
   const unassignedTeamsCount = teams.filter(
     (t) => !(t.teamAuctionStatus === 'sold' || Boolean(t.ownerName)),
   ).length;
@@ -381,6 +465,8 @@ export default function Auction() {
                 onStartNextRound={isAdmin ? startNextTeamAuctionRound : undefined}
                 onResetTeamAuction={isAdmin ? resetTeamAuction : undefined}
                 onStartPlayerAuction={isAdmin ? startPlayerAuctionPhase : undefined}
+                onOpenTv={() => setIsTvOpen(true)}
+                onDraftTeamBidChange={handleDraftTeamBidChange}
               />
             ) : (
               <>
@@ -408,6 +494,8 @@ export default function Auction() {
                   salesHistory={salesHistory}
                   autoAdvanceCountdown={isAdmin ? autoAdvanceCountdown : null}
                   onCancelAutoAdvance={isAdmin ? cancelAutoAdvance : undefined}
+                  onOpenTv={() => setIsTvOpen(true)}
+                  onDraftBidChange={handleDraftPlayerBidChange}
                 />
 
                 {/* Category Players Bar Below Spotlight for Quick Navigation */}
@@ -486,6 +574,43 @@ export default function Auction() {
           )}
         </Tabs>
       </main>
+
+      {/* Shared Persistent Big Screen TV Dialog across Team & Player Auction phases */}
+      <BigScreenTvStage
+        isOpen={isTvOpen}
+        dialogRef={tvDialogRef}
+        onClose={() => setIsTvOpen(false)}
+        isTvFullscreen={isTvFullscreen}
+        onToggleFullscreen={toggleTvFullscreen}
+        player={currentPlayer}
+        playerPool={playerPool}
+        teams={teams}
+        tournamentId={activeTournamentId}
+        selectedCategory={selectedCategory}
+        selectedAgeGroup={selectedAgeGroup}
+        currentBid={resolvedTvPlayerBid}
+        auctionStatus={
+          !auctionState?.currentPlayerId || auctionState.currentPlayerId === currentPlayer?.id
+            ? auctionState?.status
+            : undefined
+        }
+        auctionPhase={isTeamAuctionPhase ? 'team' : 'player'}
+        currentTeam={currentTeam}
+        teamBasePrice={auctionState?.teamBasePrice}
+        teamAuctionRound={auctionState?.teamAuctionRound}
+        currentTeamBid={resolvedTvTeamBid}
+        teamBidStatus={
+          resolvedTvTeamBid > (auctionState?.teamBasePrice ?? 1000) &&
+          !(currentTeam?.teamAuctionStatus === 'sold' || Boolean(currentTeam?.ownerName))
+            ? 'bidding'
+            : auctionState?.teamBidStatus
+        }
+        isAdmin={isAdmin}
+        onPrev={isAdmin ? () => (isTeamAuctionPhase ? nextTeamInRound('prev') : nextPlayer('prev')) : undefined}
+        onNext={isAdmin ? () => (isTeamAuctionPhase ? nextTeamInRound('next') : nextPlayer('next')) : undefined}
+        salesHistory={salesHistory}
+        getRoleBadge={tvRoleBadge}
+      />
     </div>
   );
 }
