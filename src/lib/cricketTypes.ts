@@ -357,10 +357,8 @@ export const DEFAULT_TEAMS: Team[] = [
 export const DEFAULT_WOMENS_TEAMS: Team[] = [
   // Group A
   { id: 'w_a1', tournamentId: 'kapl-3-womens', name: 'Kapil Queens', group: 'A', logo: null, primaryColor: '326 78% 60%', players: [], playerCount: 0, remainingPurse: 10000, initialPurse: 10000, maxSquadSize: 10 },
-  { id: 'w_a2', tournamentId: 'kapl-3-womens', name: 'Falconettes', group: 'A', logo: null, primaryColor: '174 72% 40%', players: [], playerCount: 0, remainingPurse: 10000, initialPurse: 10000, maxSquadSize: 10 },
   // Group B
   { id: 'w_b1', tournamentId: 'kapl-3-womens', name: 'Royal Challengers Women', group: 'B', logo: null, primaryColor: '0 84% 60%', players: [], playerCount: 0, remainingPurse: 10000, initialPurse: 10000, maxSquadSize: 10 },
-  { id: 'w_b2', tournamentId: 'kapl-3-womens', name: 'Super Strikers Women', group: 'B', logo: null, primaryColor: '280 68% 51%', players: [], playerCount: 0, remainingPurse: 10000, initialPurse: 10000, maxSquadSize: 10 },
 ];
 
 export const PRESET_COLORS = [

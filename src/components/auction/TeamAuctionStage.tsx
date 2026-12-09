@@ -810,7 +810,13 @@ export function TeamAuctionStage({
           </div>
         </CardHeader>
         <CardContent className="p-4 sm:p-5">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <div
+            className={`grid gap-3 ${
+              teams.length <= 2
+                ? 'grid-cols-1 sm:grid-cols-2'
+                : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4'
+            }`}
+          >
             {teams.map((team) => {
               const marquee = resolveTeamMarqueePlayer(team, playerPool);
               const isSelected = currentTeam?.id === team.id;

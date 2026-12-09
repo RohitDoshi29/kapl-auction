@@ -13,7 +13,13 @@ interface TeamPurseListProps {
 
 export function TeamPurseList({ teams, playerPool }: TeamPurseListProps) {
   return (
-    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+    <div
+      className={`grid gap-4 ${
+        teams.length <= 2
+          ? 'grid-cols-1 md:grid-cols-2'
+          : 'grid-cols-1 md:grid-cols-2 lg:grid-cols-4'
+      }`}
+    >
       {teams.map((team) => {
         const teamPlayers = playerPool.filter((p) => p.teamId === team.id && p.auctionStatus === 'sold');
         const teamInitial = team.initialPurse || 10000;
