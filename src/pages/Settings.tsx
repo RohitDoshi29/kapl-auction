@@ -5,7 +5,7 @@ import { useTournament } from '@/contexts/TournamentContext';
 import { useSunlightMode } from '@/hooks/useSunlightMode';
 import { firestore } from '@/integrations/firebase/client';
 import { collection, doc, getDocs, setDoc } from 'firebase/firestore';
-import { DEFAULT_TEAMS, DEFAULT_WOMENS_TEAMS, Team } from '@/lib/cricketTypes';
+import { DEFAULT_TEAM_INITIAL_PURSE, DEFAULT_TEAMS, DEFAULT_WOMENS_TEAMS, Team } from '@/lib/cricketTypes';
 import {
   isEmailTeamOwner,
   isValidEmailAddress,
@@ -144,7 +144,7 @@ export default function Settings() {
   // Basic franchise settings state
   const [selectedConfigTeamId, setSelectedConfigTeamId] = useState<string>('');
   const [configTeamName, setConfigTeamName] = useState('');
-  const [configInitialPurse, setConfigInitialPurse] = useState<number>(10000);
+  const [configInitialPurse, setConfigInitialPurse] = useState<number>(DEFAULT_TEAM_INITIAL_PURSE);
   const [configMaxSquadSize, setConfigMaxSquadSize] = useState<number>(10);
   const [isSavingTeamConfig, setIsSavingTeamConfig] = useState(false);
 
@@ -191,8 +191,8 @@ export default function Settings() {
             primaryColor: t.primary_color || fallbackTeam?.primaryColor || '0 0% 50%',
             players: Array.isArray(t.players) ? (t.players as unknown as Team['players']) : [],
             playerCount: t.player_count || 0,
-            initialPurse: Number(t.initial_purse || 10000),
-            remainingPurse: Number(t.remaining_purse ?? t.initial_purse ?? 10000),
+            initialPurse: Number(t.initial_purse || DEFAULT_TEAM_INITIAL_PURSE),
+            remainingPurse: Number(t.remaining_purse ?? t.initial_purse ?? DEFAULT_TEAM_INITIAL_PURSE),
             maxSquadSize: t.max_squad_size || 10,
             ownerName: t.owner_name ?? undefined,
             ownerEmail: resolvedOwnerEmails[0] ?? null,
@@ -263,14 +263,14 @@ export default function Settings() {
   useEffect(() => {
     if (!selectedConfigTeamId) {
       setConfigTeamName('');
-      setConfigInitialPurse(10000);
+      setConfigInitialPurse(DEFAULT_TEAM_INITIAL_PURSE);
       setConfigMaxSquadSize(10);
       return;
     }
     const team = teams.find((t) => t.id === selectedConfigTeamId);
     if (team) {
       setConfigTeamName(team.name);
-      setConfigInitialPurse(team.initialPurse || 10000);
+      setConfigInitialPurse(team.initialPurse || DEFAULT_TEAM_INITIAL_PURSE);
       setConfigMaxSquadSize(team.maxSquadSize || 10);
     }
   }, [selectedConfigTeamId, teams]);
@@ -419,8 +419,8 @@ export default function Settings() {
           name: team.name,
           group: team.group || 'A',
           primary_color: team.primaryColor,
-          initial_purse: team.initialPurse || 10000,
-          remaining_purse: team.remainingPurse ?? team.initialPurse ?? 10000,
+          initial_purse: team.initialPurse || DEFAULT_TEAM_INITIAL_PURSE,
+          remaining_purse: team.remainingPurse ?? team.initialPurse ?? DEFAULT_TEAM_INITIAL_PURSE,
           max_squad_size: team.maxSquadSize || 10,
           owner_name: cleanName,
           owner_email: primaryEmail,
@@ -1466,7 +1466,7 @@ export default function Settings() {
                         <SelectContent>
                           {teams.map((t) => (
                             <SelectItem key={t.id} value={t.id}>
-                              [{t.tournamentId === 'kapl-3-womens' ? "Women's" : "Men's"}] {t.name} (₹{t.initialPurse || 10000})
+                              [{t.tournamentId === 'kapl-3-womens' ? "Women's" : "Men's"}] {t.name} (₹{t.initialPurse || DEFAULT_TEAM_INITIAL_PURSE})
                             </SelectItem>
                           ))}
                         </SelectContent>

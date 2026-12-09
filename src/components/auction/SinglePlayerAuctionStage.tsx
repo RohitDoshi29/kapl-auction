@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useRef, lazy, Suspense } from 'react';
-import { AgeGroup, AuctionState, PlayerRecord, Team, PlayerRole } from '@/lib/cricketTypes';
+import { AgeGroup, AuctionState, DEFAULT_TEAM_INITIAL_PURSE, PlayerRecord, Team, PlayerRole } from '@/lib/cricketTypes';
 import {
   formatAgeGroup,
   formatPlayerExperience,
@@ -216,8 +216,8 @@ export function SinglePlayerAuctionStage({
     primaryColor: '0 84% 60%',
     players: [],
     playerCount: 0,
-    initialPurse: 10000,
-    remainingPurse: 10000,
+    initialPurse: DEFAULT_TEAM_INITIAL_PURSE,
+    remainingPurse: DEFAULT_TEAM_INITIAL_PURSE,
     maxSquadSize: 10,
   };
 
@@ -247,7 +247,7 @@ export function SinglePlayerAuctionStage({
 
   // Squad role breakdown for team analytics
   const squadPlayers = inspectedTeam?.players || [];
-  const initialPurse = inspectedTeam?.initialPurse || 10000;
+  const initialPurse = inspectedTeam?.initialPurse || DEFAULT_TEAM_INITIAL_PURSE;
   const spentFromSquad = squadPlayers.reduce((acc: number, p: any) => acc + (Number(p.soldPrice) || 0), 0);
   const remainingPurse = inspectedTeam?.remainingPurse !== undefined && inspectedTeam?.remainingPurse !== null
     ? (squadPlayers.length === 0 ? initialPurse : inspectedTeam.remainingPurse)
@@ -302,8 +302,8 @@ export function SinglePlayerAuctionStage({
     }
 
     const targetPurse = targetTeam.remainingPurse !== undefined && targetSquad === 0
-      ? (targetTeam.initialPurse || 10000)
-      : (targetTeam.remainingPurse ?? 10000);
+      ? (targetTeam.initialPurse || DEFAULT_TEAM_INITIAL_PURSE)
+      : (targetTeam.remainingPurse ?? DEFAULT_TEAM_INITIAL_PURSE);
 
     if (soldAmount > targetPurse) {
       toast.error(`Purse Deficit: ${targetTeam.name} has only ${formatMoney(targetPurse)} left, but sold price is ${formatMoney(soldAmount)}.`);
@@ -334,7 +334,7 @@ export function SinglePlayerAuctionStage({
   }, [playerPool]);
 
   const auctionTotals = useMemo(() => {
-    const totalInitialPurse = (teams || []).reduce((sum, t) => sum + (t.initialPurse || 10000), 0);
+    const totalInitialPurse = (teams || []).reduce((sum, t) => sum + (t.initialPurse || DEFAULT_TEAM_INITIAL_PURSE), 0);
     const totalSpent = (teams || []).reduce(
       (sum, t) => sum + (t.players || []).reduce((pSum, p) => pSum + (Number(p.soldPrice) || 0), 0),
       0
@@ -462,7 +462,7 @@ export function SinglePlayerAuctionStage({
           {userOwnedTeam && (
             <Badge className="bg-amber-500/15 text-amber-400 border border-amber-500/30 text-[10px] font-black gap-1">
               <Crown className="w-3 h-3 text-amber-400" />
-              My Franchise: {userOwnedTeam.name} (Purse: {formatMoney(userOwnedTeam.remainingPurse ?? 10000)})
+              My Franchise: {userOwnedTeam.name} (Purse: {formatMoney(userOwnedTeam.remainingPurse ?? DEFAULT_TEAM_INITIAL_PURSE)})
             </Badge>
           )}
         </div>
@@ -471,7 +471,7 @@ export function SinglePlayerAuctionStage({
           <div className="flex sm:hidden items-center justify-center">
             <Badge className="bg-amber-500/15 text-amber-400 border border-amber-500/30 text-[10px] font-black gap-1">
               <Crown className="w-3 h-3 text-amber-400" />
-              {userOwnedTeam.name} — {formatMoney(userOwnedTeam.remainingPurse ?? 10000)}
+              {userOwnedTeam.name} — {formatMoney(userOwnedTeam.remainingPurse ?? DEFAULT_TEAM_INITIAL_PURSE)}
             </Badge>
           </div>
         )}
@@ -704,7 +704,7 @@ export function SinglePlayerAuctionStage({
                       <span>1. Select Winning Team</span>
                       {selectedTeam && (
                         <span className="text-amber-400 font-bold font-mono text-[11px]">
-                          Purse: {formatMoney(selectedTeam.remainingPurse ?? 10000)} • Squad: {selectedTeam.players?.length || 0}/10
+                          Purse: {formatMoney(selectedTeam.remainingPurse ?? DEFAULT_TEAM_INITIAL_PURSE)} • Squad: {selectedTeam.players?.length || 0}/10
                         </span>
                       )}
                     </Label>
@@ -716,8 +716,8 @@ export function SinglePlayerAuctionStage({
                         const tMaxSquad = t.maxSquadSize || 10;
                         const isFull = tSquadCount >= tMaxSquad;
                         const tPurse = t.remainingPurse !== undefined && tSquadCount === 0
-                          ? (t.initialPurse || 10000)
-                          : (t.remainingPurse ?? 10000);
+                          ? (t.initialPurse || DEFAULT_TEAM_INITIAL_PURSE)
+                          : (t.remainingPurse ?? DEFAULT_TEAM_INITIAL_PURSE);
                         const canAfford = tPurse >= soldAmount;
 
                         return (
@@ -818,8 +818,8 @@ export function SinglePlayerAuctionStage({
                     const selMaxSquad = selectedTeam?.maxSquadSize || 10;
                     const isSelFull = selSquadCount >= selMaxSquad;
                     const selPurse = selectedTeam?.remainingPurse !== undefined && selSquadCount === 0
-                      ? (selectedTeam.initialPurse || 10000)
-                      : (selectedTeam.remainingPurse ?? 10000);
+                      ? (selectedTeam.initialPurse || DEFAULT_TEAM_INITIAL_PURSE)
+                      : (selectedTeam.remainingPurse ?? DEFAULT_TEAM_INITIAL_PURSE);
                     const canSelAfford = selPurse >= soldAmount;
                     const isHammerBlocked = isSold || isSelFull || !canSelAfford;
 
@@ -1216,8 +1216,8 @@ export function SinglePlayerAuctionStage({
             const isUserOwner = Boolean(cleanUserEmail && isEmailTeamOwner(t, cleanUserEmail));
             const tSquadCount = t.players?.length || 0;
             const tRemaining = t.remainingPurse !== undefined && t.remainingPurse !== null
-              ? (tSquadCount === 0 ? 10000 : t.remainingPurse)
-              : 10000;
+              ? (tSquadCount === 0 ? (t.initialPurse || DEFAULT_TEAM_INITIAL_PURSE) : t.remainingPurse)
+              : (t.initialPurse || DEFAULT_TEAM_INITIAL_PURSE);
             const tMaxSquad = t.maxSquadSize || 10;
             const teamSquadList = t.players || [];
 

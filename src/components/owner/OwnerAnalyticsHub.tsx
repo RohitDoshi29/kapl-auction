@@ -34,7 +34,7 @@ import {
   Sparkles,
   Info,
 } from 'lucide-react';
-import { PlayerRecord } from '@/lib/cricketTypes';
+import { DEFAULT_TEAM_INITIAL_PURSE, PlayerRecord } from '@/lib/cricketTypes';
 
 export interface TeamData {
   id: string;
@@ -78,7 +78,7 @@ const ROLE_COLORS: Record<string, string> = {
 };
 
 export function OwnerAnalyticsHub({ myTeam, otherTeams, playerPool = [] }: OwnerAnalyticsHubProps) {
-  const initialPurse = myTeam.initialPurse || myTeam.initial_purse || 10000;
+  const initialPurse = myTeam.initialPurse || myTeam.initial_purse || DEFAULT_TEAM_INITIAL_PURSE;
   const players = useMemo(() => myTeam.players || [], [myTeam.players]);
 
   // Total spent and remaining purse
@@ -571,7 +571,7 @@ export function OwnerAnalyticsHub({ myTeam, otherTeams, playerPool = [] }: Owner
                   <YAxis
                     tick={{ fill: '#94a3b8', fontSize: 10 }}
                     tickFormatter={(val) => `₹${val / 1000}k`}
-                    domain={[0, 10000]}
+                    domain={[0, initialPurse]}
                   />
                   <Tooltip
                     content={({ active, payload }) => {

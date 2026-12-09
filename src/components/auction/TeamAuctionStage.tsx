@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { AuctionState, PlayerRecord, PlayerRole, Team } from '@/lib/cricketTypes';
+import { AuctionState, DEFAULT_TEAM_INITIAL_PURSE, PlayerRecord, PlayerRole, Team } from '@/lib/cricketTypes';
 import {
   formatMoney,
   formatPlayerExperience,
@@ -490,7 +490,7 @@ export function TeamAuctionStage({
                     className="text-[11px] font-mono font-bold border-emerald-500/35 text-emerald-300 bg-emerald-500/10 gap-1"
                   >
                     <Wallet className="w-3 h-3" />
-                    Player Purse: {formatMoney(currentTeam.remainingPurse ?? currentTeam.initialPurse ?? 10000)}
+                    Player Purse: {formatMoney(currentTeam.remainingPurse ?? currentTeam.initialPurse ?? DEFAULT_TEAM_INITIAL_PURSE)}
                   </Badge>
                   {isAdmin && (
                     <Button
@@ -521,7 +521,7 @@ export function TeamAuctionStage({
                       {currentTeam.name}
                     </h3>
                     <p className="text-xs text-muted-foreground mt-0.5">
-                      Carries <strong className="text-foreground">{currentTeam.playerCount || 0}/{currentTeam.maxSquadSize || 10}</strong> pre-signed players • <strong className="text-emerald-400">{formatMoney(currentTeam.remainingPurse ?? 10000)}</strong> for Player Auction
+                      Carries <strong className="text-foreground">{currentTeam.playerCount || 0}/{currentTeam.maxSquadSize || 10}</strong> pre-signed players • <strong className="text-emerald-400">{formatMoney(currentTeam.remainingPurse ?? DEFAULT_TEAM_INITIAL_PURSE)}</strong> for Player Auction
                     </p>
                   </div>
                 </div>
@@ -871,7 +871,7 @@ export function TeamAuctionStage({
                             ? `⏭️ Passed @ ${formatMoney(Math.max(teamBasePrice, Number(team.teamLastBid ?? 0)))} -> Round #${teamAuctionRound + 1}`
                             : team.teamLastBid && team.teamLastBid > teamBasePrice
                               ? `🔥 Carried Bid: ${formatMoney(team.teamLastBid)}`
-                              : `Player Purse Ready: ${formatMoney(team.remainingPurse ?? 10000)}`}
+                              : `Player Purse Ready: ${formatMoney(team.remainingPurse ?? DEFAULT_TEAM_INITIAL_PURSE)}`}
                     </p>
                   </div>
                 </button>

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { AgeGroup, AuctionPhase, AuctionState, PlayerRecord, PlayerRole, Team } from '@/lib/cricketTypes';
+import { AgeGroup, AuctionPhase, AuctionState, DEFAULT_TEAM_INITIAL_PURSE, PlayerRecord, PlayerRole, Team } from '@/lib/cricketTypes';
 import {
   formatAgeGroup,
   formatMoney,
@@ -896,7 +896,7 @@ export function BigScreenTvStage({
                         Group {activeTeam.group}
                       </Badge>
                       <Badge variant="outline" className="text-xs font-mono font-bold border-emerald-500/35 text-emerald-300 bg-emerald-500/10">
-                        Player Purse Ready: {formatMoney(activeTeam.remainingPurse ?? 10000)}
+                        Player Purse Ready: {formatMoney(activeTeam.remainingPurse ?? DEFAULT_TEAM_INITIAL_PURSE)}
                       </Badge>
                     </div>
                     <h2 className="text-[clamp(1.75rem,1.2rem+2vw,3.5rem)] leading-tight font-black text-white tracking-tight break-words max-w-full px-2">
@@ -1173,7 +1173,7 @@ export function BigScreenTvStage({
                   {teams.map((t) => {
                     const squadCount = t.players?.length || 0;
                     const maxSquad = t.maxSquadSize || 10;
-                    const initialPurse = t.initialPurse || 10000;
+                    const initialPurse = t.initialPurse || DEFAULT_TEAM_INITIAL_PURSE;
                     const remainingPurse =
                       t.remainingPurse !== undefined && squadCount === 0
                         ? initialPurse

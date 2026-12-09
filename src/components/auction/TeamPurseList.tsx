@@ -1,4 +1,4 @@
-import { Team, PlayerRecord } from '@/lib/cricketTypes';
+import { DEFAULT_TEAM_INITIAL_PURSE, Team, PlayerRecord } from '@/lib/cricketTypes';
 import { formatMoney } from '@/lib/utils';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -22,7 +22,7 @@ export function TeamPurseList({ teams, playerPool }: TeamPurseListProps) {
     >
       {teams.map((team) => {
         const teamPlayers = playerPool.filter((p) => p.teamId === team.id && p.auctionStatus === 'sold');
-        const teamInitial = team.initialPurse || 10000;
+        const teamInitial = team.initialPurse || DEFAULT_TEAM_INITIAL_PURSE;
         const spent = teamPlayers.reduce((acc, p) => acc + (p.soldPrice || p.basePrice || 0), 0);
         const teamRemaining = Math.max(0, teamInitial - spent);
         const pursePercentage = Math.round((teamRemaining / teamInitial) * 100);

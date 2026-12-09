@@ -16,7 +16,7 @@ import { ClearPlayersDialog } from '@/components/auction/ClearPlayersDialog';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import type { PlayerRole } from '@/lib/cricketTypes';
+import { DEFAULT_TEAM_INITIAL_PURSE, type PlayerRole } from '@/lib/cricketTypes';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -341,7 +341,7 @@ export default function Auction() {
                         <ul className="list-disc list-inside mt-2 space-y-1 text-xs">
                           <li>Reset all {playerPool.length} current auction players back to Pending status</li>
                           <li>Clear all team rosters (0 players allocated)</li>
-                          <li>Restore each team&apos;s purse to full ₹10,000</li>
+                          <li>Restore each team&apos;s purse to full ₹{(teams[0]?.initialPurse || DEFAULT_TEAM_INITIAL_PURSE).toLocaleString('en-IN')}</li>
                           <li>Clear recent bid history and restart spotlight</li>
                         </ul>
                       </AlertDialogDescription>

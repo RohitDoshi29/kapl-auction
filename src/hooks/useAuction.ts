@@ -17,6 +17,7 @@ import {
   AgeGroup,
   AuctionState,
   BidHistoryEntry,
+  DEFAULT_TEAM_INITIAL_PURSE,
   DEFAULT_TEAMS,
   DEFAULT_WOMENS_TEAMS,
   PlayerRecord,
@@ -186,8 +187,8 @@ function isDummySeedPlayerId(id?: string | null): boolean {
 function getDefaultTeamsForTournament(tId: string): Team[] {
   return (tId === 'kapl-3-womens' ? DEFAULT_WOMENS_TEAMS : DEFAULT_TEAMS).map((t) => ({
     ...t,
-    initialPurse: 10000,
-    remainingPurse: 10000,
+    initialPurse: DEFAULT_TEAM_INITIAL_PURSE,
+    remainingPurse: DEFAULT_TEAM_INITIAL_PURSE,
     players: [],
     playerCount: 0,
   }));
@@ -416,8 +417,8 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
         });
         setTeams((tournamentId === 'kapl-3-womens' ? DEFAULT_WOMENS_TEAMS : DEFAULT_TEAMS).map((t) => ({
           ...t,
-          initialPurse: 10000,
-          remainingPurse: 10000,
+          initialPurse: DEFAULT_TEAM_INITIAL_PURSE,
+          remainingPurse: DEFAULT_TEAM_INITIAL_PURSE,
           players: [],
           playerCount: 0,
         })));
@@ -543,7 +544,7 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
             teamPlayers = t.players.filter((p: any) => p && validIds.has(p.id) && !isDummySeedPlayerId(p.id));
           }
 
-          const initialPurse = Number(t.initial_purse || 10000);
+          const initialPurse = Number(t.initial_purse || DEFAULT_TEAM_INITIAL_PURSE);
           // Ground truth calculation: remaining purse = initialPurse - sum of sold prices in squad
           const totalSpent = teamPlayers.reduce((sum: number, p: any) => sum + (Number(p.soldPrice) || 0), 0);
           const currentPurse = Math.max(0, initialPurse - totalSpent);
@@ -619,7 +620,7 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
             teamPlayers = localCached.players.filter((p: any) => p && validIds.has(p.id) && !isDummySeedPlayerId(p.id));
           }
 
-          const initialPurse = t.initialPurse || 10000;
+          const initialPurse = t.initialPurse || DEFAULT_TEAM_INITIAL_PURSE;
           const totalSpent = teamPlayers.reduce((sum: number, p: any) => sum + (Number(p.soldPrice) || 0), 0);
           const currentPurse = Math.max(0, initialPurse - totalSpent);
           const marqueeCandidate =
@@ -855,7 +856,7 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
                 ...currentSquad.filter((p: any) => p.id !== log.playerId),
                 { id: log.playerId, name: log.playerName, photo: null, role: log.playerRole, soldPrice: log.amount }
               ];
-              const updatedPurse = newRemainingPurse ?? Math.max(0, (t.remainingPurse ?? 10000) - log.amount);
+              const updatedPurse = newRemainingPurse ?? Math.max(0, (t.remainingPurse ?? DEFAULT_TEAM_INITIAL_PURSE) - log.amount);
               return {
                 ...t,
                 remainingPurse: updatedPurse,
@@ -929,7 +930,7 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
               const remainingSquad = (t.players || []).filter((p: any) => p.id !== targetPlayerId);
               return {
                 ...t,
-                remainingPurse: (t.remainingPurse ?? 10000) + (refundedPlayer?.soldPrice || 0),
+                remainingPurse: (t.remainingPurse ?? DEFAULT_TEAM_INITIAL_PURSE) + (refundedPlayer?.soldPrice || 0),
                 players: remainingSquad,
                 playerCount: remainingSquad.length,
               };
@@ -974,8 +975,8 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
       } else if (event === 'auction_reset') {
         const resetTeams: Team[] = envelope.teams || (tournamentId === 'kapl-3-womens' ? DEFAULT_WOMENS_TEAMS : DEFAULT_TEAMS).map((t: Team) => ({
           ...t,
-          initialPurse: 10000,
-          remainingPurse: 10000,
+          initialPurse: DEFAULT_TEAM_INITIAL_PURSE,
+          remainingPurse: DEFAULT_TEAM_INITIAL_PURSE,
           players: [],
           playerCount: 0,
         }));
@@ -1015,12 +1016,12 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
           }
         } catch {}
 
-        toast.info('🔄 Auction bids reset! All franchise purses restored to ₹10,000.');
+        toast.info(`🔄 Auction bids reset! All franchise purses restored to ₹${DEFAULT_TEAM_INITIAL_PURSE.toLocaleString('en-IN')}.`);
       } else if (event === 'auction_cleared') {
         const cleanTeams: Team[] = envelope.teams || (tournamentId === 'kapl-3-womens' ? DEFAULT_WOMENS_TEAMS : DEFAULT_TEAMS).map((t: Team) => ({
           ...t,
-          initialPurse: 10000,
-          remainingPurse: 10000,
+          initialPurse: DEFAULT_TEAM_INITIAL_PURSE,
+          remainingPurse: DEFAULT_TEAM_INITIAL_PURSE,
           players: [],
           playerCount: 0,
         }));
@@ -1150,7 +1151,7 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
               ...t,
               players: (t.players || []).filter((p) => p.id !== removedId),
               playerCount: Math.max(0, (t.playerCount || 1) - 1),
-              remainingPurse: (t.remainingPurse ?? 10000) + refund,
+              remainingPurse: (t.remainingPurse ?? DEFAULT_TEAM_INITIAL_PURSE) + refund,
             };
           });
           try {
@@ -1813,10 +1814,10 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
 
       const availablePurse =
         currentSquadCount === 0
-          ? (targetTeam.initialPurse || 10000)
+          ? (targetTeam.initialPurse || DEFAULT_TEAM_INITIAL_PURSE)
           : (targetTeam.remainingPurse !== undefined && targetTeam.remainingPurse !== null
               ? targetTeam.remainingPurse
-              : (targetTeam.initialPurse || 10000));
+              : (targetTeam.initialPurse || DEFAULT_TEAM_INITIAL_PURSE));
 
       if (bidAmount > availablePurse) {
         toast.error(`⛔ Insufficient purse! ${targetTeam.name} only has ₹${availablePurse.toLocaleString('en-IN')} available.`);
@@ -1930,10 +1931,10 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
 
     const availablePurse =
       currentSquadCount === 0
-        ? (targetTeam.initialPurse || 10000)
+        ? (targetTeam.initialPurse || DEFAULT_TEAM_INITIAL_PURSE)
         : (targetTeam.remainingPurse !== undefined && targetTeam.remainingPurse !== null
             ? targetTeam.remainingPurse
-            : (targetTeam.initialPurse || 10000));
+            : (targetTeam.initialPurse || DEFAULT_TEAM_INITIAL_PURSE));
 
     if (soldPrice > availablePurse) {
       toast.error(`⛔ Insufficient purse! ${targetTeam.name} only has ₹${availablePurse.toLocaleString('en-IN')} available.`);
@@ -2276,11 +2277,11 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
       if (t.id === previousTeamId || hadPlayer) {
         const remainingSquad = (t.players || []).filter((p) => p.id !== targetPlayer.id);
         const totalSpent = remainingSquad.reduce((sum: number, p: any) => sum + (Number(p.soldPrice) || 0), 0);
-        const restoredPurse = Math.max(0, (t.initialPurse || 10000) - totalSpent);
+        const restoredPurse = Math.max(0, (t.initialPurse || DEFAULT_TEAM_INITIAL_PURSE) - totalSpent);
         updatedTeamRecord = {
           ...t,
           remainingPurse: previousTeamId && remainingSquad.length === (t.players || []).length
-            ? (t.remainingPurse ?? 10000) + previousPrice
+            ? (t.remainingPurse ?? DEFAULT_TEAM_INITIAL_PURSE) + previousPrice
             : restoredPurse,
           players: remainingSquad,
           playerCount: remainingSquad.length,
@@ -2486,7 +2487,7 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
         ...t,
         players: filteredSquad,
         playerCount: filteredSquad.length,
-        remainingPurse: (t.remainingPurse ?? 10000) + refund,
+        remainingPurse: (t.remainingPurse ?? DEFAULT_TEAM_INITIAL_PURSE) + refund,
       };
       affectedTeams.push(nextTeam);
       return nextTeam;
@@ -3512,13 +3513,16 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
         soldPrice: null,
       }));
       const baseTeams = teams.length > 0 ? teams : (tournamentId === 'kapl-3-womens' ? DEFAULT_WOMENS_TEAMS : DEFAULT_TEAMS);
-      const freshTeams: Team[] = baseTeams.map((t) => ({
-        ...t,
-        initialPurse: 10000,
-        remainingPurse: 10000,
-        players: [],
-        playerCount: 0,
-      }));
+      const freshTeams: Team[] = baseTeams.map((t) => {
+        const purseCap = t.initialPurse || DEFAULT_TEAM_INITIAL_PURSE;
+        return {
+          ...t,
+          initialPurse: purseCap,
+          remainingPurse: purseCap,
+          players: [],
+          playerCount: 0,
+        };
+      });
       const firstSpotlight = resetPlayers[0] || null;
 
       setPlayerPool(resetPlayers);
@@ -3587,8 +3591,8 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
               stripUndefined({
                 id: t.id,
                 tournament_id: tournamentId,
-                initial_purse: 10000,
-                remaining_purse: 10000,
+                initial_purse: t.initialPurse || DEFAULT_TEAM_INITIAL_PURSE,
+                remaining_purse: t.initialPurse || DEFAULT_TEAM_INITIAL_PURSE,
                 players: [],
                 player_count: 0,
                 updated_at: now,
@@ -3630,8 +3634,8 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
         count: resetPlayers.length,
         message:
           resetPlayers.length > 0
-            ? `Auction reset! All ${resetPlayers.length} players set to Pending and all franchise purses restored to ₹10,000.`
-            : 'All franchise purses restored to ₹10,000.',
+            ? `Auction reset! All ${resetPlayers.length} players set to Pending and all franchise purses restored to full initial purse.`
+            : 'All franchise purses restored.',
       };
     },
     clearAllPlayers: async () => {
@@ -3640,13 +3644,16 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
       }
       cancelAutoAdvance();
       const baseTeams = teams.length > 0 ? teams : (tournamentId === 'kapl-3-womens' ? DEFAULT_WOMENS_TEAMS : DEFAULT_TEAMS);
-      const freshTeams: Team[] = baseTeams.map((t) => ({
-        ...t,
-        initialPurse: 10000,
-        remainingPurse: 10000,
-        players: [],
-        playerCount: 0,
-      }));
+      const freshTeams: Team[] = baseTeams.map((t) => {
+        const purseCap = t.initialPurse || DEFAULT_TEAM_INITIAL_PURSE;
+        return {
+          ...t,
+          initialPurse: purseCap,
+          remainingPurse: purseCap,
+          players: [],
+          playerCount: 0,
+        };
+      });
 
       clearLocalPlayersForTournament(tournamentId);
       setPlayerPool([]);
@@ -3686,8 +3693,8 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
               stripUndefined({
                 id: t.id,
                 tournament_id: tournamentId,
-                initial_purse: 10000,
-                remaining_purse: 10000,
+                initial_purse: t.initialPurse || DEFAULT_TEAM_INITIAL_PURSE,
+                remaining_purse: t.initialPurse || DEFAULT_TEAM_INITIAL_PURSE,
                 players: [],
                 player_count: 0,
                 updated_at: now,
@@ -3726,7 +3733,7 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
 
       return {
         success: true,
-        message: 'All players cleared from the auction pool and franchise purses restored to ₹10,000.',
+        message: 'All players cleared from the auction pool and franchise purses restored.',
       };
     },
     refreshData: fetchData,

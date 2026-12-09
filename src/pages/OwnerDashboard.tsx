@@ -10,6 +10,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { DEFAULT_TEAM_INITIAL_PURSE } from '@/lib/cricketTypes';
 import { Users, Wallet, Target, TrendingUp, Crown, BarChart3, Activity, Zap, PieChart, Radio, Sparkles } from 'lucide-react';
 import { toast } from 'sonner';
 import { isEmailTeamOwner } from '@/lib/utils';
@@ -183,7 +184,7 @@ export default function OwnerDashboard() {
           const soldPlayers = mergedList.filter(
             (p: any) => p.auction_status === 'sold' || p.auctionStatus === 'sold'
           ).length;
-          const initialPurse = Number(team.initial_purse || team.initialPurse || 10000);
+          const initialPurse = Number(team.initial_purse || team.initialPurse || DEFAULT_TEAM_INITIAL_PURSE);
 
           return {
             teamId: team.id,
@@ -229,7 +230,9 @@ export default function OwnerDashboard() {
     return null;
   }
 
-  const myTeamInitialPurse = myTeam ? (myTeam.initialPurse || myTeam.initial_purse || 10000) : 10000;
+  const myTeamInitialPurse = myTeam
+    ? (myTeam.initialPurse || myTeam.initial_purse || DEFAULT_TEAM_INITIAL_PURSE)
+    : DEFAULT_TEAM_INITIAL_PURSE;
   const myTeamRemainingPurse = Math.max(0, myTeamInitialPurse - myStats.totalValue);
 
   return (

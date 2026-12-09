@@ -12,6 +12,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { DEFAULT_TEAM_INITIAL_PURSE } from '@/lib/cricketTypes';
 
 interface ClearPlayersDialogProps {
   playerCount: number;
@@ -38,7 +39,7 @@ export function ClearPlayersDialog({
         <AlertDialogHeader>
           <AlertDialogTitle>Remove All {playerCount} Players from Auction?</AlertDialogTitle>
           <AlertDialogDescription>
-            This will permanently delete all {playerCount} player{playerCount === 1 ? '' : 's'} from this auction division, empty team squads, and restore every franchise purse to ₹10,000.
+            This will permanently delete all {playerCount} player{playerCount === 1 ? '' : 's'} from this auction division, empty team squads, and restore every franchise purse to ₹{DEFAULT_TEAM_INITIAL_PURSE.toLocaleString('en-IN')}.
           </AlertDialogDescription>
         </AlertDialogHeader>
 

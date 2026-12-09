@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, lazy, Suspense } from 'react';
-import { AgeGroup, PlayerRecord, Team, PlayerRole } from '@/lib/cricketTypes';
+import { AgeGroup, DEFAULT_TEAM_INITIAL_PURSE, PlayerRecord, Team, PlayerRole } from '@/lib/cricketTypes';
 import { formatAgeGroup, formatPlayerExperience, formatPlayerRole, formatMoney, getPlayerStatusLabel, inferAgeGroup } from '@/lib/utils';
 import { AUCTION_CATEGORIES, AuctionSaleLog } from '@/hooks/useAuction';
 import { QUICK_BID_INCREMENTS, useLiveBidSync } from '@/hooks/useLiveBidSync';
@@ -155,9 +155,9 @@ export function AdminAuctionDesk({
   const selectedTeam = (teams || []).find((t) => t.id === selectedTeamId) || teams?.[0];
   const selectedTeamPurse = selectedTeam
     ? (selectedTeam.players?.length || 0) === 0
-      ? (selectedTeam.initialPurse || 10000)
-      : (selectedTeam.remainingPurse ?? 10000)
-    : 10000;
+      ? (selectedTeam.initialPurse || DEFAULT_TEAM_INITIAL_PURSE)
+      : (selectedTeam.remainingPurse ?? DEFAULT_TEAM_INITIAL_PURSE)
+    : DEFAULT_TEAM_INITIAL_PURSE;
   const isCurrentSold = currentPlayer?.auctionStatus === 'sold';
   const isCurrentUnsold = currentPlayer?.auctionStatus === 'unsold';
 
@@ -222,8 +222,8 @@ export function AdminAuctionDesk({
     }
 
     const availablePurse = selectedTeam?.remainingPurse !== undefined && selectedTeam?.remainingPurse !== null
-      ? (currentSquadCount === 0 ? (selectedTeam.initialPurse || 10000) : selectedTeam.remainingPurse)
-      : 10000;
+      ? (currentSquadCount === 0 ? (selectedTeam.initialPurse || DEFAULT_TEAM_INITIAL_PURSE) : selectedTeam.remainingPurse)
+      : DEFAULT_TEAM_INITIAL_PURSE;
     if (soldPrice > availablePurse) {
       toast.error(`⛔ Insufficient purse! ${selectedTeam?.name} only has ${formatMoney(availablePurse)} available.`);
       return;
@@ -293,7 +293,9 @@ export function AdminAuctionDesk({
         <Card className="border border-primary/20 bg-primary/5 p-3.5 rounded-2xl shadow-sm flex flex-col justify-between col-span-2 md:col-span-1">
           <div>
             <p className="text-[10px] uppercase font-bold text-primary tracking-wider">Franchise Purse</p>
-            <p className="text-xs text-muted-foreground mt-0.5">₹10,000 / team initial</p>
+            <p className="text-xs text-muted-foreground mt-0.5">
+              {formatMoney(teams[0]?.initialPurse || DEFAULT_TEAM_INITIAL_PURSE)} / team initial
+            </p>
           </div>
           <div className="flex flex-wrap items-center gap-1.5 mt-2">
             <AlertDialog>
@@ -306,7 +308,7 @@ export function AdminAuctionDesk({
                 <AlertDialogHeader>
                   <AlertDialogTitle>Reset Bids &amp; Franchise Purses?</AlertDialogTitle>
                   <AlertDialogDescription>
-                    This will empty all team rosters, restore every purse to ₹10,000, clear recent bids, and reset all {playerPool.length} current auction players back to pending status.
+                    This will empty all team rosters, restore every purse to {formatMoney(teams[0]?.initialPurse || DEFAULT_TEAM_INITIAL_PURSE)}, clear recent bids, and reset all {playerPool.length} current auction players back to pending status.
                   </AlertDialogDescription>
                 </AlertDialogHeader>
                 <AlertDialogFooter>
@@ -433,8 +435,8 @@ export function AdminAuctionDesk({
                       const maxSquad = t.maxSquadSize || 10;
                       const isFull = squadCount >= maxSquad;
                       const teamPurse = t.remainingPurse !== undefined && t.remainingPurse !== null
-                        ? (squadCount === 0 ? (t.initialPurse || 10000) : t.remainingPurse)
-                        : (t.initialPurse || 10000);
+                        ? (squadCount === 0 ? (t.initialPurse || DEFAULT_TEAM_INITIAL_PURSE) : t.remainingPurse)
+                        : (t.initialPurse || DEFAULT_TEAM_INITIAL_PURSE);
                       const canAfford = teamPurse >= soldPrice;
                       return (
                         <button
