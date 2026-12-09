@@ -179,92 +179,103 @@ function initializeBroadcastChannels() {
 
 initializeBroadcastChannels();
 
+function isDummySeedPlayerId(id?: string | null): boolean {
+  return Boolean(id && (/^(?:w_)?[ab][1-4]-/.test(id) || id.startsWith('seed_')));
+}
+
+function getDefaultTeamsForTournament(tId: string): Team[] {
+  return (tId === 'kapl-3-womens' ? DEFAULT_WOMENS_TEAMS : DEFAULT_TEAMS).map((t) => ({
+    ...t,
+    initialPurse: 10000,
+    remainingPurse: 10000,
+    players: [],
+    playerCount: 0,
+  }));
+}
+
+function readCachedTournamentPlayers(tId: string): PlayerRecord[] {
+  try {
+    if (typeof window === 'undefined') return [];
+    const raw = localStorage.getItem(`kapl_auction_players_${tId}`);
+    if (!raw) return [];
+    const parsed: PlayerRecord[] = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((p) => p && (p.id || p.name) && !isDummySeedPlayerId(p.id));
+  } catch {
+    return [];
+  }
+}
+
+function readCachedActivePlayer(tId: string, pool: PlayerRecord[]): PlayerRecord | null {
+  try {
+    if (typeof window === 'undefined' || pool.length === 0) return null;
+    const activeId = localStorage.getItem(`kapl_auction_active_player_${tId}`);
+    if (activeId) {
+      const found = pool.find((p) => p.id === activeId);
+      if (found) return found;
+    }
+    return pool.find((p) => p.auctionStatus === 'pending') || pool[0] || null;
+  } catch {
+    return pool[0] || null;
+  }
+}
+
+function readCachedTournamentTeams(tId: string): Team[] {
+  const fallback = getDefaultTeamsForTournament(tId);
+  try {
+    if (typeof window === 'undefined') return fallback;
+    const isCleared =
+      localStorage.getItem('kapl_all_players_cleared') === 'true' ||
+      localStorage.getItem(`kapl_everything_reset_${tId}`) === 'true';
+    const isReset = localStorage.getItem(`kapl_auction_manually_reset_${tId}`) === 'true';
+    if (isCleared || isReset) return fallback;
+    const raw = localStorage.getItem(`kapl_auction_teams_${tId}`);
+    if (raw) {
+      const parsed: Team[] = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    }
+  } catch {}
+  return fallback;
+}
+
+function readCachedTournamentSales(tId: string): AuctionSaleLog[] {
+  try {
+    if (typeof window === 'undefined') return [];
+    const isCleared =
+      localStorage.getItem('kapl_all_players_cleared') === 'true' ||
+      localStorage.getItem(`kapl_everything_reset_${tId}`) === 'true';
+    const isReset = localStorage.getItem(`kapl_auction_manually_reset_${tId}`) === 'true';
+    if (isCleared || isReset) return [];
+    const raw = localStorage.getItem(`kapl_auction_sales_${tId}`);
+    if (!raw) return [];
+    return filterValidSales(JSON.parse(raw));
+  } catch {
+    return [];
+  }
+}
+
 export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
   const { user, userRole, isAdmin } = useAuth();
   const [tournamentId, setTournamentId] = useState<string>(initialTournamentId);
   const [auctionState, setAuctionState] = useState<AuctionState | null>(null);
 
   // Initialize pool from cached auction state (strictly database derived)
-  const [playerPool, setPlayerPool] = useState<PlayerRecord[]>(() => {
-    try {
-      let baseList: PlayerRecord[] = [];
-      const raw = typeof window !== 'undefined' ? localStorage.getItem(`kapl_auction_players_${initialTournamentId}`) : null;
-      if (raw) {
-        const parsed: PlayerRecord[] = JSON.parse(raw);
-        if (Array.isArray(parsed)) {
-          baseList = parsed.filter((p: any) => p && (p.id || p.name) && !/^[ab][1-4]-/.test(p.id || '') && !p.id?.startsWith('seed_'));
-        }
-      }
-      return baseList;
-    } catch {}
-    return [];
-  });
+  const [playerPool, setPlayerPool] = useState<PlayerRecord[]>(() =>
+    readCachedTournamentPlayers(initialTournamentId),
+  );
 
-  const [currentPlayer, setCurrentPlayer] = useState<PlayerRecord | null>(() => {
-    try {
-      const activeId = typeof window !== 'undefined' ? localStorage.getItem(`kapl_auction_active_player_${initialTournamentId}`) : null;
-      const raw = typeof window !== 'undefined' ? localStorage.getItem(`kapl_auction_players_${initialTournamentId}`) : null;
-      let list: PlayerRecord[] = [];
-      if (raw) {
-        const parsed: PlayerRecord[] = JSON.parse(raw);
-        if (Array.isArray(parsed)) {
-          list = parsed.filter((p: any) => p && (p.id || p.name) && !/^[ab][1-4]-/.test(p.id || '') && !p.id?.startsWith('seed_'));
-        }
-      }
+  const [currentPlayer, setCurrentPlayer] = useState<PlayerRecord | null>(() =>
+    readCachedActivePlayer(initialTournamentId, readCachedTournamentPlayers(initialTournamentId)),
+  );
 
-      if (activeId) {
-        const found = list.find((p: any) => p.id === activeId);
-        if (found) return found;
-      }
-      if (list.length > 0) {
-        return list.find((p) => p.auctionStatus === 'pending') || list[0] || null;
-      }
-      return null;
-    } catch {}
-    return null;
-  });
-
-  const [teams, setTeams] = useState<Team[]>(() => {
-    const fallback = initialTournamentId === 'kapl-3-womens' ? DEFAULT_WOMENS_TEAMS : DEFAULT_TEAMS;
-    try {
-      const isCleared = typeof window !== 'undefined' && (
-        localStorage.getItem('kapl_all_players_cleared') === 'true' ||
-        localStorage.getItem(`kapl_everything_reset_${initialTournamentId}`) === 'true'
-      );
-      const isReset = localStorage.getItem(`kapl_auction_manually_reset_${initialTournamentId}`) === 'true';
-      if (isCleared || isReset) {
-        return fallback.map(t => ({ ...t, initialPurse: 10000, remainingPurse: 10000, players: [], playerCount: 0 }));
-      }
-      const raw = localStorage.getItem(`kapl_auction_teams_${initialTournamentId}`);
-      if (raw) {
-        const parsed: Team[] = JSON.parse(raw);
-        if (parsed && parsed.length > 0) {
-          return parsed;
-        }
-      }
-    } catch {}
-    return fallback.map(t => ({ ...t, initialPurse: 10000, remainingPurse: 10000, players: [], playerCount: 0 }));
-  });
+  const [teams, setTeams] = useState<Team[]>(() => readCachedTournamentTeams(initialTournamentId));
   const [isLoading, setIsLoading] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState<PlayerRole | 'all'>('all');
   const [selectedAgeGroup, setSelectedAgeGroup] = useState<AgeGroup | 'all'>('all');
   const [timeLeft, setTimeLeft] = useState<number>(0);
-  const [salesHistory, setSalesHistory] = useState<AuctionSaleLog[]>(() => {
-    try {
-      const isCleared = typeof window !== 'undefined' && (
-        localStorage.getItem('kapl_all_players_cleared') === 'true' ||
-        localStorage.getItem(`kapl_everything_reset_${initialTournamentId}`) === 'true'
-      );
-      const isReset = localStorage.getItem(`kapl_auction_manually_reset_${initialTournamentId}`) === 'true';
-      if (isCleared || isReset) return [];
-      const raw = localStorage.getItem(`kapl_auction_sales_${initialTournamentId}`);
-      if (raw) {
-        const parsed = filterValidSales(JSON.parse(raw));
-        if (parsed.length > 0) return parsed;
-      }
-    } catch {}
-    return [];
-  });
+  const [salesHistory, setSalesHistory] = useState<AuctionSaleLog[]>(() =>
+    readCachedTournamentSales(initialTournamentId),
+  );
   const lastAddedPlayerIdRef = useRef<string | null>(null);
   const lastCelebratedSaleKeyRef = useRef<string | null>(null);
   const lastCelebratedTeamSaleKeyRef = useRef<string | null>(null);
@@ -290,9 +301,17 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
   useEffect(() => {
     if (initialTournamentId !== tournamentId) {
       console.log('🔄 Tournament changed from', tournamentId, 'to', initialTournamentId);
+      const cachedPool = readCachedTournamentPlayers(initialTournamentId);
       setTournamentId(initialTournamentId);
+      setPlayerPool(cachedPool);
+      setCurrentPlayer(readCachedActivePlayer(initialTournamentId, cachedPool));
+      setTeams(readCachedTournamentTeams(initialTournamentId));
+      setSalesHistory(readCachedTournamentSales(initialTournamentId));
+      setAuctionState(null);
+      setSelectedCategory('all');
       setSelectedAgeGroup('all');
       lastCelebratedSaleKeyRef.current = null;
+      lastCelebratedTeamSaleKeyRef.current = null;
     }
   }, [initialTournamentId, tournamentId]);
 
@@ -356,7 +375,7 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
 
       let mappedPlayers: PlayerRecord[] = allPlayers
         .filter((p: any) => {
-          if (!p || !p.name || /^[ab][1-4]-/.test(p.id) || p.id?.startsWith('seed_')) return false;
+          if (!p || !p.name || isDummySeedPlayerId(p.id)) return false;
           if (p.tournament_id && p.tournament_id !== 'all' && p.tournament_id !== tournamentId) {
             return false;
           }
@@ -367,7 +386,7 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
 
       // Cache remote DB players into local vault
       allPlayers.forEach((rawPlayer: any) => {
-        if (!rawPlayer || !rawPlayer.name || /^[ab][1-4]-/.test(rawPlayer.id) || rawPlayer.id?.startsWith('seed_')) return;
+        if (!rawPlayer || !rawPlayer.name || isDummySeedPlayerId(rawPlayer.id)) return;
         saveToPlayerVault(mapFirestorePlayerDoc(rawPlayer, tournamentId));
       });
 
@@ -414,7 +433,7 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
           if (raw) {
             const parsed = JSON.parse(raw);
             if (Array.isArray(parsed)) {
-              cachedPlayers = parsed.filter((p: any) => p && !/^[ab][1-4]-/.test(p.id) && !p.id?.startsWith('seed_'));
+              cachedPlayers = parsed.filter((p: any) => p && !isDummySeedPlayerId(p.id));
             }
           }
         } catch {}
@@ -521,7 +540,7 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
             }));
           } else if (mappedPlayers.length > 0 && Array.isArray(t.players) && t.players.length > 0) {
             const validIds = new Set(mappedPlayers.map((mp) => mp.id));
-            teamPlayers = t.players.filter((p: any) => p && validIds.has(p.id) && !/^[ab][1-4]-/.test(p.id));
+            teamPlayers = t.players.filter((p: any) => p && validIds.has(p.id) && !isDummySeedPlayerId(p.id));
           }
 
           const initialPurse = Number(t.initial_purse || 10000);
@@ -593,15 +612,21 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
               photo: p.photoUrl,
               role: p.role,
               soldPrice: p.soldPrice || p.basePrice || 0,
+              isMarquee: Boolean(p.isMarquee),
             }));
           } else if (mappedPlayers.length > 0 && localCached && Array.isArray(localCached.players) && localCached.players.length > 0) {
             const validIds = new Set(mappedPlayers.map((mp) => mp.id));
-            teamPlayers = localCached.players.filter((p: any) => p && validIds.has(p.id) && !/^[ab][1-4]-/.test(p.id));
+            teamPlayers = localCached.players.filter((p: any) => p && validIds.has(p.id) && !isDummySeedPlayerId(p.id));
           }
 
           const initialPurse = t.initialPurse || 10000;
           const totalSpent = teamPlayers.reduce((sum: number, p: any) => sum + (Number(p.soldPrice) || 0), 0);
           const currentPurse = Math.max(0, initialPurse - totalSpent);
+          const marqueeCandidate =
+            soldFromPool.find((p) => p.isMarquee) ||
+            soldFromPool.find((p) => p.id === (t.marqueePlayerId || t.captainPlayerId)) ||
+            soldFromPool[0];
+          const resolvedFallbackOwner = 'ownerName' in meta ? (meta.ownerName ?? undefined) : t.ownerName;
 
           const resolvedFallbackEmails = resolveTeamOwnerEmails({
             ownerEmails: 'ownerEmails' in meta ? meta.ownerEmails : t.ownerEmails,
@@ -613,12 +638,15 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
             remainingPurse: currentPurse,
             players: teamPlayers,
             playerCount: teamPlayers.length,
-            ownerName: 'ownerName' in meta ? (meta.ownerName ?? undefined) : t.ownerName,
+            ownerName: resolvedFallbackOwner,
             ownerEmail: resolvedFallbackEmails[0] ?? null,
             ownerEmails: resolvedFallbackEmails,
             ownerUserId: 'ownerUserId' in meta ? (meta.ownerUserId ?? null) : t.ownerUserId,
             captainName: meta.captainName || t.captainName || (teamPlayers[0]?.name || undefined),
             captainPlayerId: meta.captainPlayerId || t.captainPlayerId || (teamPlayers[0]?.id || null),
+            marqueePlayerId: t.marqueePlayerId || marqueeCandidate?.id || null,
+            marqueePlayerName: t.marqueePlayerName || marqueeCandidate?.name || null,
+            teamAuctionStatus: resolvedFallbackOwner ? 'sold' : (t.teamAuctionStatus || 'pending'),
           };
         });
         console.log('✅ Setting fallback teams:', mappedTeams.length, 'teams for', tournamentId);
@@ -3424,7 +3452,7 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
         teamBidStatus: 'idle',
         updatedAt: nowIso,
       }));
-      toast.info('🔄 Team ownership bids reset to Round #1 (Marquee players & ₹9,000 purses preserved).');
+      toast.info('🔄 Team ownership bids reset to Round #1 (Marquee players & existing purses preserved).');
     } catch (err: any) {
       console.warn('Firestore reset team auction notice:', formatFirestoreError(err));
     }

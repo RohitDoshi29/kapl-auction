@@ -366,7 +366,7 @@ export function TeamAuctionStage({
                   <AlertDialogHeader>
                     <AlertDialogTitle>Reset Team Auction Ownerships?</AlertDialogTitle>
                     <AlertDialogDescription>
-                      This clears assigned Owners and Team bids across all {stats.total} teams and restarts at Team Auction Round #1. Assigned Marquee Players and ₹9,000 Player Auction purses will stay intact.
+                      This clears assigned Owners and Team bids across all {stats.total} teams and restarts at Team Auction Round #1. Assigned Marquee Players and existing Player Auction purses will stay intact.
                     </AlertDialogDescription>
                   </AlertDialogHeader>
                   <AlertDialogFooter>
