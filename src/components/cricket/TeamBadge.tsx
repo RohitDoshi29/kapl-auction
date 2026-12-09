@@ -8,6 +8,13 @@ interface TeamBadgeProps {
   className?: string;
 }
 
+function getTeamMonogram(name: string): string {
+  const trimmed = (name || '').trim();
+  const numbered = /^team\s+(\d+)$/i.exec(trimmed);
+  if (numbered) return `T${numbered[1]}`;
+  return trimmed.charAt(0) || 'T';
+}
+
 export function TeamBadge({ team, size = 'md', showName = true, className }: TeamBadgeProps) {
   const sizeClasses = {
     sm: 'w-8 h-8',
@@ -33,7 +40,7 @@ export function TeamBadge({ team, size = 'md', showName = true, className }: Tea
         {team.logo ? (
           <img src={team.logo} alt={team.name} className="w-full h-full object-cover rounded-full" />
         ) : (
-          <span className={textSizes[size]}>{team.name.charAt(0)}</span>
+          <span className={textSizes[size]}>{getTeamMonogram(team.name)}</span>
         )}
       </div>
       {showName && (
