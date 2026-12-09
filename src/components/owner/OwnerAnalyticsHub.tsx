@@ -1,8 +1,6 @@
-import { useState, useMemo } from 'react';
+import { useMemo } from 'react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
-import { Slider } from '@/components/ui/slider';
-import { Button } from '@/components/ui/button';
 import {
   RadarChart,
   Radar,
@@ -25,14 +23,11 @@ import {
   TrendingUp,
   Wallet,
   ShieldCheck,
-  AlertTriangle,
-  Zap,
   Crown,
   Users,
   Target,
   BarChart3,
   Sparkles,
-  Info,
 } from 'lucide-react';
 import { DEFAULT_TEAM_INITIAL_PURSE, PlayerRecord } from '@/lib/cricketTypes';
 
@@ -93,9 +88,6 @@ export function OwnerAnalyticsHub({ myTeam, otherTeams, playerPool = [] }: Owner
   // Reserve required: each remaining slot must have at least ₹100 base price
   const reserveNeeded = Math.max(0, slotsRemaining - 1) * 100;
   const maxSafeBid = Math.max(100, remainingPurse - reserveNeeded);
-
-  // Interactive Simulator State: Target bid slider
-  const [simulatedBid, setSimulatedBid] = useState<number>(() => Math.min(maxSafeBid, 1000));
 
   // Role counts
   const battersCount = players.filter((p) => p.role === 'batter').length;
@@ -198,11 +190,6 @@ export function OwnerAnalyticsHub({ myTeam, otherTeams, playerPool = [] }: Owner
       role: p.role,
     }));
   }, [players]);
-
-  // Simulator post-bid calculation
-  const postBidPurse = Math.max(0, remainingPurse - simulatedBid);
-  const isBidSafe = simulatedBid <= maxSafeBid && slotsRemaining > 0;
-  const isOverBid = simulatedBid > maxSafeBid;
 
   return (
     <div className="space-y-6">
@@ -313,10 +300,10 @@ export function OwnerAnalyticsHub({ myTeam, otherTeams, playerPool = [] }: Owner
         </Card>
       </div>
 
-      {/* SECTION 1: SPIDER / RADAR GRAPH + WHAT-IF BID SLIDER */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* SPIDER / RADAR GRAPH: Squad Capability Matrix (7 cols on lg) */}
-        <Card className="lg:col-span-7 border border-white/10 bg-card/85 backdrop-blur-xl rounded-3xl shadow-xl flex flex-col">
+      {/* SECTION 1: SPIDER / RADAR GRAPH */}
+      <div className="grid grid-cols-1 gap-6">
+        {/* SPIDER / RADAR GRAPH: Squad Capability Matrix */}
+        <Card className="border border-white/10 bg-card/85 backdrop-blur-xl rounded-3xl shadow-xl flex flex-col">
           <CardHeader className="pb-2">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div>
@@ -406,125 +393,6 @@ export function OwnerAnalyticsHub({ myTeam, otherTeams, playerPool = [] }: Owner
               </div>
             </div>
           </CardContent>
-        </Card>
-
-        {/* INTERACTIVE BID PLANNER SLIDER GRAPH (5 cols on lg) */}
-        <Card className="lg:col-span-5 border border-white/10 bg-card/85 backdrop-blur-xl rounded-3xl shadow-xl flex flex-col justify-between">
-          <div>
-            <CardHeader className="pb-3">
-              <div className="flex items-center justify-between">
-                <CardTitle className="text-lg font-black flex items-center gap-2">
-                  <Zap className="w-5 h-5 text-amber-400" /> Auction Bid Slider Simulator
-                </CardTitle>
-                <Badge variant={isBidSafe ? 'outline' : 'destructive'} className="text-[10px] font-bold">
-                  {isBidSafe ? 'SAFE' : 'HIGH RISK'}
-                </Badge>
-              </div>
-              <CardDescription className="text-xs">
-                Slide to test a proposed bid amount on the next marquee player and project its impact on your wallet and remaining quota.
-              </CardDescription>
-            </CardHeader>
-
-            <CardContent className="space-y-5">
-              {/* Slider Control */}
-              <div className="space-y-3 bg-white/[0.03] border border-white/10 p-4 rounded-2xl">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-muted-foreground">Test Next Player Bid:</span>
-                  <span className="font-mono text-xl font-black text-amber-400">
-                    ₹{simulatedBid.toLocaleString()}
-                  </span>
-                </div>
-
-                <Slider
-                  value={[simulatedBid]}
-                  min={100}
-                  max={Math.max(100, remainingPurse)}
-                  step={50}
-                  onValueChange={(val) => setSimulatedBid(val[0])}
-                  className="py-2"
-                />
-
-                <div className="flex justify-between text-[10px] text-muted-foreground font-mono">
-                  <span>Base: ₹100</span>
-                  <span>Safe Cap: ₹{maxSafeBid.toLocaleString()}</span>
-                  <span>Max: ₹{remainingPurse.toLocaleString()}</span>
-                </div>
-
-                {/* Quick Presets */}
-                <div className="flex flex-wrap gap-1.5 pt-2 border-t border-white/5">
-                  <span className="text-[10px] text-muted-foreground self-center mr-1">Presets:</span>
-                  {[200, 500, 1000, 2500].map((amt) => (
-                    <Button
-                      key={amt}
-                      size="sm"
-                      variant="outline"
-                      onClick={() => setSimulatedBid(Math.min(amt, remainingPurse))}
-                      disabled={amt > remainingPurse}
-                      className="h-6 text-[10px] px-2 rounded-lg border-white/10 bg-white/[0.04] hover:bg-amber-500/10 hover:text-amber-300"
-                    >
-                      ₹{amt}
-                    </Button>
-                  ))}
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => setSimulatedBid(maxSafeBid)}
-                    className="h-6 text-[10px] px-2 rounded-lg border-amber-500/40 text-amber-300 bg-amber-500/10 hover:bg-amber-500/20 font-bold"
-                  >
-                    Max Safe (₹{maxSafeBid})
-                  </Button>
-                </div>
-              </div>
-
-              {/* Simulation Result Gauges */}
-              <div className="space-y-3">
-                <div className="grid grid-cols-2 gap-3 text-xs">
-                  <div className="bg-white/[0.04] border border-white/10 rounded-xl p-3">
-                    <span className="text-muted-foreground block text-[10px]">Projected Remaining Purse</span>
-                    <span className="text-lg font-black font-mono text-emerald-400">
-                      ₹{postBidPurse.toLocaleString()}
-                    </span>
-                  </div>
-                  <div className="bg-white/[0.04] border border-white/10 rounded-xl p-3">
-                    <span className="text-muted-foreground block text-[10px]">Slots Remaining After Pick</span>
-                    <span className="text-lg font-black font-mono text-blue-400">
-                      {Math.max(0, slotsRemaining - 1)} Slots
-                    </span>
-                  </div>
-                </div>
-
-                {/* Risk / Safety Assessment Message */}
-                <div
-                  className={`p-3 rounded-xl border flex items-start gap-2.5 text-xs transition-all ${
-                    isOverBid
-                      ? 'bg-rose-500/15 border-rose-500/40 text-rose-200'
-                      : 'bg-emerald-500/15 border-emerald-500/30 text-emerald-200'
-                  }`}
-                >
-                  {isOverBid ? (
-                    <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
-                  ) : (
-                    <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-                  )}
-                  <div>
-                    <span className="font-bold block">
-                      {isOverBid ? 'Budget Risk Warning' : 'Safe Auction Strategy'}
-                    </span>
-                    <p className="text-[11px] opacity-90 mt-0.5 leading-relaxed">
-                      {isOverBid
-                        ? `A bid of ₹${simulatedBid.toLocaleString()} will leave only ₹${postBidPurse.toLocaleString()}, which is below the ₹${reserveNeeded.toLocaleString()} required to draft remaining ${slotsRemaining} players.`
-                        : `Bidding ₹${simulatedBid.toLocaleString()} leaves ₹${postBidPurse.toLocaleString()}, preserving adequate budget (₹${reserveNeeded.toLocaleString()} reserve) to complete your 10-player roster.`}
-                    </p>
-                  </div>
-                </div>
-              </div>
-            </CardContent>
-          </div>
-
-          <div className="px-6 py-3 bg-white/[0.02] border-t border-white/5 rounded-b-3xl text-[11px] text-muted-foreground flex items-center gap-1.5">
-            <Info className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-            <span>KAPL 3.0 rule: Every franchise must reach 10 drafted players by auction close.</span>
-          </div>
         </Card>
       </div>
 
