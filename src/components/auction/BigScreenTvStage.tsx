@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode, type RefObject } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { AgeGroup, AuctionPhase, AuctionState, PlayerRecord, PlayerRole, Team } from '@/lib/cricketTypes';
 import {
   formatAgeGroup,
@@ -16,11 +16,14 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { TeamBadge } from '@/components/cricket/TeamBadge';
 import { PlayerHighlights } from '@/components/auction/PlayerHighlights';
+import { triggerDialogConfetti } from '@/lib/confetti';
+import { playBidRaiseChime } from '@/lib/soundEffects';
 import {
   ChevronLeft,
   ChevronRight,
   Clock,
   Crown,
+  Gavel,
   Maximize2,
   Minimize2,
   Pause,
@@ -30,6 +33,7 @@ import {
   Tv,
   Users,
   Wallet,
+  XCircle,
 } from 'lucide-react';
 
 interface BigScreenTvStageProps {
@@ -67,6 +71,146 @@ const CATEGORY_ROUND_LABELS: Record<PlayerRole | 'all', string> = {
   wicket_keeper: 'Wicket-Keepers Round',
 };
 
+interface CelebrationOverlayState {
+  key: number;
+  kind: 'sold' | 'unsold';
+  headline: string;
+  subject: string;
+  detail: string;
+  priceLabel?: string;
+  roundLabel?: string;
+}
+
+function SpotlightStageOverlays({ showSoldFlash }: { showSoldFlash: boolean }) {
+  return (
+    <>
+      <div
+        aria-hidden="true"
+        className="kapl-tv-sweep motion-reduce:hidden pointer-events-none absolute inset-y-0 left-0 w-1/3 bg-gradient-to-r from-transparent via-amber-300/20 to-transparent z-20"
+      />
+      {showSoldFlash && (
+        <div
+          aria-hidden="true"
+          className="kapl-tv-sold-flash motion-reduce:hidden pointer-events-none absolute inset-0 rounded-3xl bg-[radial-gradient(circle_at_center,rgba(52,211,153,0.42),rgba(251,191,36,0.2)_45%,transparent_75%)] z-20"
+        />
+      )}
+    </>
+  );
+}
+
+function LiveBidPanel({
+  basePrice,
+  bidAmount,
+  bidLabel,
+  lotKey,
+  bidPopTick,
+}: {
+  basePrice: number;
+  bidAmount: number;
+  bidLabel: string;
+  lotKey: string | null;
+  bidPopTick: number;
+}) {
+  return (
+    <div
+      aria-live="polite"
+      aria-atomic="true"
+      className="rounded-2xl border-2 border-amber-400/75 bg-gradient-to-r from-slate-950 via-amber-950/45 to-slate-950 px-5 py-3.5 sm:py-4 shadow-[0_0_36px_-6px_rgba(234,179,8,0.55)] grid grid-cols-[auto_auto_1fr] items-center gap-4 sm:gap-6"
+    >
+      <div className="text-center px-2 sm:px-3 shrink-0">
+        <span className="text-[10px] sm:text-xs font-bold tracking-widest text-amber-200/70 uppercase block">
+          Base Price
+        </span>
+        <span className="text-lg sm:text-2xl font-black font-mono text-slate-200 tabular-nums">
+          {formatMoney(basePrice)}
+        </span>
+      </div>
+      <div className="h-12 w-px bg-amber-400/30" aria-hidden="true" />
+      <div className="text-center min-w-0">
+        <span className="inline-flex items-center justify-center gap-1.5 text-[10px] sm:text-xs font-black tracking-widest text-amber-300 uppercase">
+          <span className="relative flex h-2 w-2" aria-hidden="true">
+            <span className="motion-safe:animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75" />
+            <span className="relative inline-flex rounded-full h-2 w-2 bg-red-500" />
+          </span>
+          {bidLabel}
+        </span>
+        <span
+          key={bidPopTick > 0 ? `${lotKey ?? 'lot'}-bid-${bidPopTick}` : 'bid-static'}
+          className={`block mt-0.5 text-[clamp(1.85rem,1.2rem+2vw,3.35rem)] leading-none font-black font-mono text-amber-400 tracking-tight tabular-nums ${
+            bidPopTick > 0 ? 'kapl-tv-bid-pop' : ''
+          }`}
+        >
+          {formatMoney(bidAmount)}
+        </span>
+      </div>
+    </div>
+  );
+}
+
+function StageCelebrationOverlay({ overlay }: { overlay: CelebrationOverlayState | null }) {
+  if (!overlay) return null;
+  const isSoldStamp = overlay.kind === 'sold';
+
+  return (
+    <div
+      aria-hidden="true"
+      className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center p-4"
+    >
+      <div
+        key={overlay.key}
+        className={`max-w-lg w-full rounded-3xl border-4 px-6 py-5 sm:px-8 sm:py-6 text-center backdrop-blur-md shadow-2xl ${
+          isSoldStamp
+            ? 'kapl-tv-sold-stamp border-emerald-400 bg-gradient-to-br from-slate-950/95 via-emerald-950/90 to-slate-950/95 shadow-[0_0_60px_-8px_rgba(16,185,129,0.7)]'
+            : 'kapl-tv-unsold-stamp border-red-400/90 bg-gradient-to-br from-slate-950/95 via-red-950/85 to-slate-950/95 shadow-[0_0_50px_-8px_rgba(239,68,68,0.65)]'
+        }`}
+      >
+        <div
+          className={`inline-flex items-center gap-2 px-3.5 py-1 rounded-full text-xs font-black uppercase tracking-widest mb-2 border ${
+            isSoldStamp
+              ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
+              : 'bg-red-500/20 border-red-400/50 text-red-200'
+          }`}
+        >
+          {isSoldStamp ? (
+            <Gavel className="w-4 h-4 text-amber-300" />
+          ) : (
+            <XCircle className="w-4 h-4 text-red-300" />
+          )}
+          {overlay.roundLabel || (isSoldStamp ? 'OFFICIAL HAMMER DOWN' : 'LOT PASSED')}
+        </div>
+
+        <p
+          className={`text-[clamp(2.25rem,1.4rem+3vw,4rem)] leading-none font-black tracking-wider uppercase drop-shadow ${
+            isSoldStamp ? 'text-emerald-300' : 'text-red-300'
+          }`}
+        >
+          {overlay.headline}
+        </p>
+
+        <p className="mt-2 text-lg sm:text-2xl font-black text-white truncate">{overlay.subject}</p>
+        <p
+          className={`mt-1 text-xs sm:text-sm font-extrabold uppercase tracking-wider truncate ${
+            isSoldStamp ? 'text-emerald-200/90' : 'text-red-200/90'
+          }`}
+        >
+          {overlay.detail}
+        </p>
+
+        {overlay.priceLabel && (
+          <div className="mt-3 inline-flex items-center gap-2 rounded-2xl border border-amber-400/50 bg-amber-500/15 px-4 py-1.5">
+            <span className="text-[11px] font-bold uppercase tracking-widest text-amber-200/80">
+              Final Bid
+            </span>
+            <span className="text-xl sm:text-3xl font-black font-mono text-amber-300 tabular-nums">
+              {overlay.priceLabel}
+            </span>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 /**
  * Broadcast-grade 16:9 Live Stadium Stage view rendered inside a top-layer modal dialog.
  * Preserves the Stadium Obsidian & Electric Amber/Emerald palette while highlighting the active
@@ -99,6 +243,37 @@ export function BigScreenTvStage({
   getRoleBadge,
 }: BigScreenTvStageProps) {
   const [isTickerPaused, setIsTickerPaused] = useState(false);
+  const [pendingNavDirection, setPendingNavDirection] = useState<'next' | 'prev' | null>(null);
+  const [bidPopTick, setBidPopTick] = useState(0);
+  const [showSoldFlash, setShowSoldFlash] = useState(false);
+  const [celebrationOverlay, setCelebrationOverlay] = useState<CelebrationOverlayState | null>(null);
+
+  const confettiCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const celebrationTimerRef = useRef<number | null>(null);
+  const soldFlashTimerRef = useRef<number | null>(null);
+  const prevLotSnapshotRef = useRef<{
+    lotKey: string | null;
+    status: 'idle' | 'sold' | 'unsold';
+    bidAmount: number;
+    isLiveBidding: boolean;
+  }>({
+    lotKey: null,
+    status: 'idle',
+    bidAmount: 0,
+    isLiveBidding: false,
+  });
+
+  const handlePrevLot = useCallback(() => {
+    if (!onPrev) return;
+    setPendingNavDirection('prev');
+    onPrev();
+  }, [onPrev]);
+
+  const handleNextLot = useCallback(() => {
+    if (!onNext) return;
+    setPendingNavDirection('next');
+    onNext();
+  }, [onNext]);
 
   // Admin keyboard arrow navigation while TV Mode is open
   useEffect(() => {
@@ -117,15 +292,15 @@ export function BigScreenTvStage({
       }
       if (event.key === 'ArrowLeft') {
         event.preventDefault();
-        onPrev?.();
+        handlePrevLot();
       } else if (event.key === 'ArrowRight') {
         event.preventDefault();
-        onNext?.();
+        handleNextLot();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, isAdmin, onPrev, onNext]);
+  }, [isOpen, isAdmin, handlePrevLot, handleNextLot]);
 
   const isTeamPhase = auctionPhase === 'team';
   const activeTeam = useMemo(
@@ -170,6 +345,257 @@ export function BigScreenTvStage({
       !isTeamLotSold &&
       (liveTeamBidAmount > teamBasePrice || teamBidStatus === 'bidding'),
   );
+
+  const stagePhase: AuctionPhase = isTeamPhase ? 'team' : 'player';
+  const lotKey = isOpen
+    ? isTeamPhase
+      ? activeTeam
+        ? `team:${activeTeam.id}`
+        : null
+      : player
+        ? `player:${player.id}`
+        : null
+    : null;
+
+  const currentLotIndex = isTeamPhase
+    ? activeTeam
+      ? teams.findIndex((t) => t.id === activeTeam.id)
+      : -1
+    : player
+      ? playerPool.findIndex((p) => p.id === player.id)
+      : -1;
+
+  const currentLotStatus: 'idle' | 'sold' | 'unsold' = isTeamPhase
+    ? isTeamLotSold
+      ? 'sold'
+      : isTeamLotUnsold
+        ? 'unsold'
+        : 'idle'
+    : isSold
+      ? 'sold'
+      : isUnsold
+        ? 'unsold'
+        : 'idle';
+
+  const currentLotBidAmount = isTeamPhase ? liveTeamBidAmount : liveBidAmount;
+  const currentLotIsLiveBidding = isTeamPhase ? isTeamLiveBidding : isLiveBidding;
+
+  const [lotTracker, setLotTracker] = useState<{
+    key: string | null;
+    index: number;
+    phase: AuctionPhase;
+    direction: 'next' | 'prev';
+  }>({
+    key: null,
+    index: -1,
+    phase: stagePhase,
+    direction: 'next',
+  });
+
+  if (lotKey !== lotTracker.key) {
+    let nextDirection: 'next' | 'prev' = 'next';
+    if (lotKey !== null) {
+      if (pendingNavDirection !== null) {
+        nextDirection = pendingNavDirection;
+      } else if (
+        lotTracker.key !== null &&
+        lotTracker.phase === stagePhase &&
+        currentLotIndex >= 0 &&
+        lotTracker.index >= 0 &&
+        currentLotIndex !== lotTracker.index
+      ) {
+        nextDirection = currentLotIndex < lotTracker.index ? 'prev' : 'next';
+      }
+    }
+    setLotTracker({
+      key: lotKey,
+      index: currentLotIndex,
+      phase: stagePhase,
+      direction: nextDirection,
+    });
+    if (pendingNavDirection !== null) {
+      setPendingNavDirection(null);
+    }
+  } else if (currentLotIndex !== lotTracker.index) {
+    setLotTracker((prev) => ({
+      ...prev,
+      index: currentLotIndex,
+      phase: stagePhase,
+    }));
+  }
+
+  useEffect(() => {
+    if (!pendingNavDirection) return;
+    const timer = window.setTimeout(() => setPendingNavDirection(null), 500);
+    return () => window.clearTimeout(timer);
+  }, [pendingNavDirection]);
+
+  useEffect(() => {
+    return () => {
+      if (celebrationTimerRef.current !== null) {
+        window.clearTimeout(celebrationTimerRef.current);
+      }
+      if (soldFlashTimerRef.current !== null) {
+        window.clearTimeout(soldFlashTimerRef.current);
+      }
+    };
+  }, []);
+
+  const clearCelebrationTimers = useCallback(() => {
+    if (celebrationTimerRef.current !== null) {
+      window.clearTimeout(celebrationTimerRef.current);
+      celebrationTimerRef.current = null;
+    }
+    if (soldFlashTimerRef.current !== null) {
+      window.clearTimeout(soldFlashTimerRef.current);
+      soldFlashTimerRef.current = null;
+    }
+  }, []);
+
+  const activeTeamName = activeTeam?.name || 'Franchise';
+  const activeTeamOwnerName = activeTeam?.ownerName || '';
+  const activeTeamSoldPrice = activeTeam?.teamSoldPrice ?? liveTeamBidAmount;
+  const activePlayerName = player?.name || 'Player';
+  const activePlayerSoldPrice = player?.soldPrice || liveBidAmount;
+  const assignedTeamName = assignedTeam?.name || '';
+
+  useEffect(() => {
+    if (!isOpen || !lotKey) {
+      prevLotSnapshotRef.current = {
+        lotKey: null,
+        status: 'idle',
+        bidAmount: 0,
+        isLiveBidding: false,
+      };
+      clearCelebrationTimers();
+      setCelebrationOverlay(null);
+      setShowSoldFlash(false);
+      setBidPopTick(0);
+      return;
+    }
+
+    const prev = prevLotSnapshotRef.current;
+    if (prev.lotKey !== lotKey) {
+      prevLotSnapshotRef.current = {
+        lotKey,
+        status: currentLotStatus,
+        bidAmount: currentLotBidAmount,
+        isLiveBidding: currentLotIsLiveBidding,
+      };
+      clearCelebrationTimers();
+      setCelebrationOverlay(null);
+      setShowSoldFlash(false);
+      setBidPopTick(0);
+      return;
+    }
+
+    prevLotSnapshotRef.current = {
+      lotKey,
+      status: currentLotStatus,
+      bidAmount: currentLotBidAmount,
+      isLiveBidding: currentLotIsLiveBidding,
+    };
+
+    if (prev.status !== 'sold' && currentLotStatus === 'sold') {
+      clearCelebrationTimers();
+      triggerDialogConfetti(confettiCanvasRef.current);
+      setShowSoldFlash(true);
+      soldFlashTimerRef.current = window.setTimeout(() => {
+        soldFlashTimerRef.current = null;
+        setShowSoldFlash(false);
+      }, 1150);
+
+      setCelebrationOverlay(
+        isTeamPhase
+          ? {
+              key: Date.now(),
+              kind: 'sold',
+              headline: 'FRANCHISE SOLD!',
+              subject: activeTeamName,
+              detail: activeTeamOwnerName
+                ? `OWNED BY ${activeTeamOwnerName.toUpperCase()}`
+                : 'OWNER ASSIGNED',
+              priceLabel: formatMoney(activeTeamSoldPrice),
+              roundLabel: `ROUND #${teamAuctionRound}`,
+            }
+          : {
+              key: Date.now(),
+              kind: 'sold',
+              headline: 'SOLD!',
+              subject: activePlayerName,
+              detail: assignedTeamName
+                ? `SOLD TO ${assignedTeamName.toUpperCase()}`
+                : 'HAMMER DOWN',
+              priceLabel: formatMoney(activePlayerSoldPrice),
+            },
+      );
+      celebrationTimerRef.current = window.setTimeout(() => {
+        celebrationTimerRef.current = null;
+        setCelebrationOverlay(null);
+      }, 2500);
+      return;
+    }
+
+    if (prev.status !== 'unsold' && currentLotStatus === 'unsold') {
+      clearCelebrationTimers();
+      setShowSoldFlash(false);
+      setCelebrationOverlay(
+        isTeamPhase
+          ? {
+              key: Date.now(),
+              kind: 'unsold',
+              headline: 'PASSED',
+              subject: activeTeamName,
+              detail: `PASSED TO ROUND #${teamAuctionRound + 1}`,
+              roundLabel: `ROUND #${teamAuctionRound}`,
+            }
+          : {
+              key: Date.now(),
+              kind: 'unsold',
+              headline: 'UNSOLD',
+              subject: activePlayerName,
+              detail: 'MARKED UNSOLD',
+            },
+      );
+      celebrationTimerRef.current = window.setTimeout(() => {
+        celebrationTimerRef.current = null;
+        setCelebrationOverlay(null);
+      }, 1600);
+      return;
+    }
+
+    if (
+      currentLotStatus === 'idle' &&
+      (currentLotBidAmount > prev.bidAmount || (!prev.isLiveBidding && currentLotIsLiveBidding))
+    ) {
+      setBidPopTick((tick) => tick + 1);
+      playBidRaiseChime();
+      return;
+    }
+
+    if (prev.status !== 'idle' && currentLotStatus === 'idle') {
+      clearCelebrationTimers();
+      setShowSoldFlash(false);
+      setCelebrationOverlay(null);
+    }
+  }, [
+    isOpen,
+    lotKey,
+    currentLotStatus,
+    currentLotBidAmount,
+    currentLotIsLiveBidding,
+    isTeamPhase,
+    teamAuctionRound,
+    activeTeamName,
+    activeTeamOwnerName,
+    activeTeamSoldPrice,
+    activePlayerName,
+    activePlayerSoldPrice,
+    assignedTeamName,
+    clearCelebrationTimers,
+  ]);
+
+  const lotEntranceClass = lotTracker.direction === 'prev' ? 'kapl-tv-enter-prev' : 'kapl-tv-enter-next';
 
   const teamStats = useMemo(() => {
     const total = teams.length;
@@ -369,7 +795,7 @@ export function BigScreenTvStage({
                     type="button"
                     variant="outline"
                     size="icon"
-                    onClick={() => onPrev?.()}
+                    onClick={handlePrevLot}
                     aria-label="Previous candidate"
                     className="h-8 w-8 border-white/20 bg-white/[0.04] text-foreground hover:bg-white/10"
                   >
@@ -379,7 +805,7 @@ export function BigScreenTvStage({
                     type="button"
                     variant="outline"
                     size="icon"
-                    onClick={() => onNext?.()}
+                    onClick={handleNextLot}
                     aria-label="Next candidate"
                     className="h-8 w-8 border-white/20 bg-white/[0.04] text-foreground hover:bg-white/10"
                   >
@@ -421,10 +847,15 @@ export function BigScreenTvStage({
               {isTeamPhase && activeTeam ? (
                 <div
                   key={activeTeam.id}
-                  className="kapl-tv-spotlight-enter kapl-tv-spotlight-glow w-full h-full flex flex-col items-center justify-between text-center rounded-3xl border-2 border-amber-500/45 bg-gradient-to-b from-slate-900/95 via-slate-900/80 to-amber-950/20 backdrop-blur-xl p-4 sm:p-6 lg:p-7 min-w-0"
+                  className={`${lotEntranceClass} relative overflow-hidden w-full h-full flex flex-col items-center justify-between text-center rounded-3xl border-2 bg-gradient-to-b backdrop-blur-xl p-4 sm:p-6 lg:p-7 min-w-0 ${
+                    isTeamLotSold
+                      ? 'border-emerald-400/75 from-slate-900/95 via-emerald-950/35 to-emerald-950/30 shadow-[0_0_40px_-8px_rgba(16,185,129,0.45)]'
+                      : 'kapl-tv-spotlight-glow border-amber-500/45 from-slate-900/95 via-slate-900/80 to-amber-950/20'
+                  }`}
                 >
+                  <SpotlightStageOverlays showSoldFlash={showSoldFlash} />
                   {/* Top Status Pill / Owner Confirmed Banner */}
-                  <div className="w-full flex justify-center shrink-0">
+                  <div className="kapl-tv-stagger-1 w-full flex justify-center shrink-0">
                     {isTeamLotSold ? (
                       <div className="w-full max-w-xl rounded-2xl border-2 border-emerald-400/70 bg-gradient-to-r from-emerald-950/90 via-emerald-700/80 to-emerald-950/90 px-4 py-2.5 sm:py-3 shadow-xl shadow-emerald-500/25 flex items-center justify-center gap-3 min-w-0">
                         <TeamBadge team={activeTeam} size="md" showName={false} className="shrink-0" />
@@ -456,7 +887,7 @@ export function BigScreenTvStage({
                   </div>
 
                   {/* Team Crest + Name + Included Marquee Player */}
-                  <div className="flex flex-col items-center justify-center my-2 min-w-0 min-h-0 flex-1 w-full overflow-y-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                  <div className="kapl-tv-stagger-2 flex flex-col items-center justify-center my-2 min-w-0 min-h-0 flex-1 w-full overflow-y-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                     <div className="flex items-center justify-center gap-4 mb-2">
                       <TeamBadge team={activeTeam} size="lg" showName={false} />
                     </div>
@@ -508,7 +939,7 @@ export function BigScreenTvStage({
                   </div>
 
                   {/* Base Price & Live Team Bid */}
-                  <div className="w-full max-w-2xl shrink-0">
+                  <div className="kapl-tv-stagger-3 w-full max-w-2xl shrink-0">
                     {isTeamLotSold ? (
                       <div className="rounded-2xl border-2 border-emerald-400/60 bg-gradient-to-r from-slate-950 via-emerald-950/35 to-slate-950 px-5 py-3.5 sm:py-4 shadow-[0_0_32px_-8px_rgba(16,185,129,0.4)] grid grid-cols-[1fr_auto_1fr] items-center gap-4">
                         <div className="text-center min-w-0">
@@ -530,33 +961,13 @@ export function BigScreenTvStage({
                         </div>
                       </div>
                     ) : isTeamLiveBidding ? (
-                      <div
-                        aria-live="polite"
-                        aria-atomic="true"
-                        className="rounded-2xl border-2 border-amber-400/75 bg-gradient-to-r from-slate-950 via-amber-950/45 to-slate-950 px-5 py-3.5 sm:py-4 shadow-[0_0_36px_-6px_rgba(234,179,8,0.55)] grid grid-cols-[auto_auto_1fr] items-center gap-4 sm:gap-6"
-                      >
-                        <div className="text-center px-2 sm:px-3 shrink-0">
-                          <span className="text-[10px] sm:text-xs font-bold tracking-widest text-amber-200/70 uppercase block">
-                            Base Price
-                          </span>
-                          <span className="text-lg sm:text-2xl font-black font-mono text-slate-200 tabular-nums">
-                            {formatMoney(teamBasePrice)}
-                          </span>
-                        </div>
-                        <div className="h-12 w-px bg-amber-400/30" aria-hidden="true" />
-                        <div className="text-center min-w-0">
-                          <span className="inline-flex items-center justify-center gap-1.5 text-[10px] sm:text-xs font-black tracking-widest text-amber-300 uppercase">
-                            <span className="relative flex h-2 w-2" aria-hidden="true">
-                              <span className="motion-safe:animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75" />
-                              <span className="relative inline-flex rounded-full h-2 w-2 bg-red-500" />
-                            </span>
-                            LIVE FRANCHISE BID
-                          </span>
-                          <span className="block mt-0.5 text-[clamp(1.85rem,1.2rem+2vw,3.35rem)] leading-none font-black font-mono text-amber-400 tracking-tight tabular-nums">
-                            {formatMoney(liveTeamBidAmount)}
-                          </span>
-                        </div>
-                      </div>
+                      <LiveBidPanel
+                        basePrice={teamBasePrice}
+                        bidAmount={liveTeamBidAmount}
+                        bidLabel="LIVE FRANCHISE BID"
+                        lotKey={lotKey}
+                        bidPopTick={bidPopTick}
+                      />
                     ) : (
                       <div
                         aria-live="polite"
@@ -576,10 +987,15 @@ export function BigScreenTvStage({
               ) : player ? (
                 <div
                   key={player.id}
-                  className="kapl-tv-spotlight-enter kapl-tv-spotlight-glow w-full h-full flex flex-col items-center justify-between text-center rounded-3xl border-2 border-amber-500/45 bg-gradient-to-b from-slate-900/95 via-slate-900/80 to-amber-950/20 backdrop-blur-xl p-4 sm:p-6 lg:p-7 min-w-0"
+                  className={`${lotEntranceClass} relative overflow-hidden w-full h-full flex flex-col items-center justify-between text-center rounded-3xl border-2 bg-gradient-to-b backdrop-blur-xl p-4 sm:p-6 lg:p-7 min-w-0 ${
+                    isSold
+                      ? 'border-emerald-400/75 from-slate-900/95 via-emerald-950/35 to-emerald-950/30 shadow-[0_0_40px_-8px_rgba(16,185,129,0.45)]'
+                      : 'kapl-tv-spotlight-glow border-amber-500/45 from-slate-900/95 via-slate-900/80 to-amber-950/20'
+                  }`}
                 >
+                <SpotlightStageOverlays showSoldFlash={showSoldFlash} />
                 {/* Status Pill / Sold Franchise Crest Celebration */}
-                <div className="w-full flex justify-center shrink-0">
+                <div className="kapl-tv-stagger-1 w-full flex justify-center shrink-0">
                   {isSold && assignedTeam ? (
                     <div className="w-full max-w-xl rounded-2xl border-2 border-emerald-400/70 bg-gradient-to-r from-emerald-950/90 via-emerald-700/80 to-emerald-950/90 px-4 py-2.5 sm:py-3 shadow-xl shadow-emerald-500/25 flex items-center justify-center gap-3 min-w-0">
                       <TeamBadge team={assignedTeam} size="md" showName={false} className="shrink-0" />
@@ -606,7 +1022,7 @@ export function BigScreenTvStage({
                 </div>
 
                 {/* Avatar + Identity + Styles + Notes & Achievements */}
-                <div className="flex flex-col items-center justify-center my-1.5 sm:my-2 min-w-0 min-h-0 flex-1 w-full overflow-y-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                <div className="kapl-tv-stagger-2 flex flex-col items-center justify-center my-1.5 sm:my-2 min-w-0 min-h-0 flex-1 w-full overflow-y-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                   <div className={`relative shrink-0 ${hasStoryHighlights ? 'mb-2 sm:mb-3' : 'mb-3 sm:mb-4'}`}>
                     <Avatar
                       className={`border-4 border-amber-400 shadow-2xl shadow-amber-500/20 rounded-full ${
@@ -689,7 +1105,7 @@ export function BigScreenTvStage({
                 </div>
 
                 {/* BASE PRICE & LIVE CURRENT BID PANEL */}
-                <div className="w-full max-w-2xl shrink-0">
+                <div className="kapl-tv-stagger-3 w-full max-w-2xl shrink-0">
                   {isSold ? (
                     <div className="rounded-2xl border-2 border-emerald-400/60 bg-gradient-to-r from-slate-950 via-emerald-950/35 to-slate-950 px-5 py-3.5 sm:py-4 shadow-[0_0_32px_-8px_rgba(16,185,129,0.4)] grid grid-cols-[1fr_auto_1fr] items-center gap-4">
                       <div className="text-center min-w-0">
@@ -711,33 +1127,13 @@ export function BigScreenTvStage({
                       </div>
                     </div>
                   ) : isLiveBidding ? (
-                    <div
-                      aria-live="polite"
-                      aria-atomic="true"
-                      className="rounded-2xl border-2 border-amber-400/75 bg-gradient-to-r from-slate-950 via-amber-950/45 to-slate-950 px-5 py-3.5 sm:py-4 shadow-[0_0_36px_-6px_rgba(234,179,8,0.55)] grid grid-cols-[auto_auto_1fr] items-center gap-4 sm:gap-6"
-                    >
-                      <div className="text-center px-2 sm:px-3 shrink-0">
-                        <span className="text-[10px] sm:text-xs font-bold tracking-widest text-amber-200/70 uppercase block">
-                          Base Price
-                        </span>
-                        <span className="text-lg sm:text-2xl font-black font-mono text-slate-200 tabular-nums">
-                          {formatMoney(player.basePrice)}
-                        </span>
-                      </div>
-                      <div className="h-12 w-px bg-amber-400/30" aria-hidden="true" />
-                      <div className="text-center min-w-0">
-                        <span className="inline-flex items-center justify-center gap-1.5 text-[10px] sm:text-xs font-black tracking-widest text-amber-300 uppercase">
-                          <span className="relative flex h-2 w-2" aria-hidden="true">
-                            <span className="motion-safe:animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75" />
-                            <span className="relative inline-flex rounded-full h-2 w-2 bg-red-500" />
-                          </span>
-                          LIVE CURRENT BID
-                        </span>
-                        <span className="block mt-0.5 text-[clamp(1.85rem,1.2rem+2vw,3.35rem)] leading-none font-black font-mono text-amber-400 tracking-tight tabular-nums">
-                          {formatMoney(liveBidAmount)}
-                        </span>
-                      </div>
-                    </div>
+                    <LiveBidPanel
+                      basePrice={player.basePrice}
+                      bidAmount={liveBidAmount}
+                      bidLabel="LIVE CURRENT BID"
+                      lotKey={lotKey}
+                      bidPopTick={bidPopTick}
+                    />
                   ) : (
                     <div
                       aria-live="polite"
@@ -1047,6 +1443,13 @@ export function BigScreenTvStage({
               </button>
             </div>
           </footer>
+
+          <StageCelebrationOverlay overlay={celebrationOverlay} />
+          <canvas
+            ref={confettiCanvasRef}
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 w-full h-full z-40"
+          />
         </>
       )}
     </dialog>

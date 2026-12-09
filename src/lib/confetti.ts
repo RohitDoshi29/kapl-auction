@@ -66,3 +66,38 @@ export function triggerQuickBurst() {
   });
 }
 
+/**
+ * Multi-angle confetti burst rendered directly onto an in-dialog Top Layer canvas
+ * so celebrations appear above `<dialog>.showModal()` Big Screen TV backdrops.
+ */
+export function triggerDialogConfetti(canvas: HTMLCanvasElement | null) {
+  if (typeof window === 'undefined' || !canvas) return;
+  const fire = confetti.create(canvas, { resize: true, useWorker: false });
+  fire({
+    particleCount: 85,
+    spread: 85,
+    startVelocity: 42,
+    origin: { x: 0.5, y: 0.55 },
+    colors: KAPL_COLORS,
+    disableForReducedMotion: true,
+  });
+  setTimeout(() => {
+    fire({
+      particleCount: 45,
+      angle: 60,
+      spread: 60,
+      origin: { x: 0.15, y: 0.65 },
+      colors: KAPL_COLORS,
+      disableForReducedMotion: true,
+    });
+    fire({
+      particleCount: 45,
+      angle: 120,
+      spread: 60,
+      origin: { x: 0.85, y: 0.65 },
+      colors: KAPL_COLORS,
+      disableForReducedMotion: true,
+    });
+  }, 180);
+}
+
