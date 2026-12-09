@@ -11,6 +11,7 @@ import {
   resolveTeamMarqueePlayer,
 } from '@/lib/utils';
 import { AuctionSaleLog } from '@/hooks/useAuction';
+import { DEFAULT_TEAM_BASE_PRICE } from '@/hooks/useLiveBidSync';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -232,7 +233,7 @@ export function BigScreenTvStage({
   auctionStatus,
   auctionPhase = 'player',
   currentTeam = null,
-  teamBasePrice = 1000,
+  teamBasePrice = DEFAULT_TEAM_BASE_PRICE,
   teamAuctionRound = 1,
   currentTeamBid,
   teamBidStatus,

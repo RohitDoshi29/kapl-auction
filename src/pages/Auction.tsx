@@ -4,6 +4,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useAuction } from '@/hooks/useAuction';
 import { useTournament } from '@/contexts/TournamentContext';
 import { Header } from '@/components/cricket/Header';
+import { DEFAULT_TEAM_BASE_PRICE } from '@/hooks/useLiveBidSync';
 import { SinglePlayerAuctionStage } from '@/components/auction/SinglePlayerAuctionStage';
 import { TeamAuctionStage } from '@/components/auction/TeamAuctionStage';
 import { BigScreenTvStage } from '@/components/auction/BigScreenTvStage';
@@ -136,11 +137,12 @@ export default function Auction() {
   const tvRoleBadge = useCallback((role: PlayerRole) => <PlayerRoleBadge role={role} />, []);
 
   const resolvedTvTeamBid = (() => {
-    if (!currentTeam) return auctionState?.teamBasePrice ?? 1000;
+    const fallbackTeamBase = auctionState?.teamBasePrice ?? DEFAULT_TEAM_BASE_PRICE;
+    if (!currentTeam) return fallbackTeamBase;
     if (currentTeam.teamAuctionStatus === 'sold' || currentTeam.ownerName) {
-      return currentTeam.teamSoldPrice ?? auctionState?.currentTeamBid ?? auctionState?.teamBasePrice ?? 1000;
+      return currentTeam.teamSoldPrice ?? auctionState?.currentTeamBid ?? fallbackTeamBase;
     }
-    const floor = Math.max(auctionState?.teamBasePrice ?? 1000, Number(currentTeam.teamLastBid ?? 0));
+    const floor = Math.max(fallbackTeamBase, Number(currentTeam.teamLastBid ?? 0));
     const synced =
       auctionState?.currentTeamId === currentTeam.id && typeof auctionState?.currentTeamBid === 'number'
         ? auctionState.currentTeamBid
@@ -600,7 +602,7 @@ export default function Auction() {
         teamAuctionRound={auctionState?.teamAuctionRound}
         currentTeamBid={resolvedTvTeamBid}
         teamBidStatus={
-          resolvedTvTeamBid > (auctionState?.teamBasePrice ?? 1000) &&
+          resolvedTvTeamBid > (auctionState?.teamBasePrice ?? DEFAULT_TEAM_BASE_PRICE) &&
           !(currentTeam?.teamAuctionStatus === 'sold' || Boolean(currentTeam?.ownerName))
             ? 'bidding'
             : auctionState?.teamBidStatus

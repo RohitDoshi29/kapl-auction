@@ -3,7 +3,7 @@ import { PlayerRecord, Team } from '@/lib/cricketTypes';
 
 export const QUICK_BID_INCREMENTS = [10, 20, 50, 100, 250] as const;
 export const TEAM_QUICK_BID_INCREMENTS = [100, 250, 500, 1000] as const;
-export const DEFAULT_TEAM_BASE_PRICE = 1000;
+export const DEFAULT_TEAM_BASE_PRICE = 8000;
 
 interface LiveBidTargetOptions {
   targetId?: string | null;
