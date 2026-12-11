@@ -13,6 +13,7 @@ interface LiveBidTargetOptions {
   syncedCurrentBid?: number;
   activeStateTargetId?: string | null;
   selectedBidderTeamId?: string | null;
+  resetBidderOnReset?: string | null;
   onSyncLiveBid?: (
     amount: number,
     expectedTargetId?: string,
@@ -32,6 +33,7 @@ function useTargetLiveBidSync({
   syncedCurrentBid,
   activeStateTargetId,
   selectedBidderTeamId,
+  resetBidderOnReset = null,
   onSyncLiveBid,
 }: LiveBidTargetOptions) {
   const resolveInitialAmount = () => {
@@ -135,8 +137,8 @@ function useTargetLiveBidSync({
   );
 
   const resetToBasePrice = useCallback(() => {
-    syncImmediately(basePrice, null);
-  }, [basePrice, syncImmediately]);
+    syncImmediately(basePrice, resetBidderOnReset);
+  }, [basePrice, resetBidderOnReset, syncImmediately]);
 
   const selectBidderTeam = useCallback(
     (teamId: string | null) => {
@@ -232,7 +234,13 @@ interface UseTeamBidSyncOptions {
   basePrice?: number;
   syncedCurrentBid?: number;
   activeStateTeamId?: string | null;
-  onSyncLiveBid?: (amount: number, expectedTeamId?: string) => Promise<void> | void;
+  selectedBidderName?: string | null;
+  resetBidderOnReset?: string | null;
+  onSyncLiveBid?: (
+    amount: number,
+    expectedTeamId?: string,
+    highestBidderName?: string | null,
+  ) => Promise<void> | void;
 }
 
 /**
@@ -243,6 +251,8 @@ export function useTeamBidSync({
   basePrice = DEFAULT_TEAM_BASE_PRICE,
   syncedCurrentBid,
   activeStateTeamId,
+  selectedBidderName,
+  resetBidderOnReset = null,
   onSyncLiveBid,
 }: UseTeamBidSyncOptions) {
   return useTargetLiveBidSync({
@@ -252,6 +262,8 @@ export function useTeamBidSync({
     soldPrice: team?.teamSoldPrice,
     syncedCurrentBid,
     activeStateTargetId: activeStateTeamId,
+    selectedBidderTeamId: selectedBidderName,
+    resetBidderOnReset,
     onSyncLiveBid,
   });
 }

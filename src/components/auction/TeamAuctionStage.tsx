@@ -5,6 +5,7 @@ import {
   formatPlayerExperience,
   formatPlayerRole,
   getPlayerStatusLabel,
+  normalizeOptionalText,
   resolveTeamMarqueePlayer,
 } from '@/lib/utils';
 import {
@@ -62,21 +63,34 @@ interface TeamAuctionStageProps {
   teamAuctionRound?: number;
   currentTeamBid?: number;
   teamBidStatus?: AuctionState['teamBidStatus'];
+  teamHighestBidderName?: string | null;
   activeStateTeamId?: string | null;
   salesHistory?: AuctionSaleLog[];
   onSpotlightTeam?: (team: Team) => Promise<void> | void;
   onNextTeam?: () => Promise<void> | void;
   onPrevTeam?: () => Promise<void> | void;
-  onSyncTeamLiveBid?: (amount: number, expectedTeamId?: string) => Promise<void> | void;
+  onSyncTeamLiveBid?: (
+    amount: number,
+    expectedTeamId?: string,
+    highestBidderName?: string | null,
+  ) => Promise<void> | void;
   onUpdateTeamBasePrice?: (basePrice: number) => Promise<void> | void;
   onDecideTeamSold?: (teamId: string, ownerName: string, soldPrice: number) => Promise<void> | void;
-  onDecideTeamUnsold?: (teamId: string, currentBid?: number) => Promise<void> | void;
+  onDecideTeamUnsold?: (
+    teamId: string,
+    currentBid?: number,
+    highestBidderName?: string | null,
+  ) => Promise<void> | void;
   onRevertTeamStatus?: (teamId: string) => Promise<void> | void;
   onStartNextRound?: () => Promise<void> | void;
   onResetTeamAuction?: () => Promise<void> | void;
   onStartPlayerAuction?: () => Promise<void> | void;
   onOpenTv?: () => void;
-  onDraftTeamBidChange?: (targetId: string, amount: number) => void;
+  onDraftTeamBidChange?: (
+    targetId: string,
+    amount: number,
+    highestBidderName?: string | null,
+  ) => void;
 }
 
 const renderRoleBadge = (role: PlayerRole) => <PlayerRoleBadge role={role} />;
@@ -96,6 +110,7 @@ export function TeamAuctionStage({
   teamAuctionRound = 1,
   currentTeamBid,
   teamBidStatus,
+  teamHighestBidderName,
   activeStateTeamId,
   salesHistory = [],
   onSpotlightTeam,
@@ -116,21 +131,57 @@ export function TeamAuctionStage({
   const basePriceInputId = useId();
   const bidInputId = useId();
 
-  const [ownerNameInput, setOwnerNameInput] = useState('');
+  const syncedHighestBidder =
+    normalizeOptionalText(
+      activeStateTeamId === currentTeam?.id ? teamHighestBidderName : undefined,
+    ) ??
+    normalizeOptionalText(currentTeam?.teamHighestBidderName) ??
+    null;
+
+  const [ownerNameInput, setOwnerNameInput] = useState(
+    () => currentTeam?.ownerName || syncedHighestBidder || '',
+  );
   const [basePriceDraft, setBasePriceDraft] = useState(String(teamBasePrice));
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isProjectorMode, setIsProjectorMode] = useState(false);
   const [isTvFullscreen, setIsTvFullscreen] = useState(false);
   const [showEarlyStartWarning, setShowEarlyStartWarning] = useState(false);
   const tvDialogRef = useRef<HTMLDialogElement>(null);
+  const ownerInputRef = useRef<HTMLInputElement>(null);
+  const isEditingOwnerRef = useRef(false);
+  const ownerSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const prevTeamIdRef = useRef<string | undefined>(currentTeam?.id);
 
   useEffect(() => {
     setBasePriceDraft(String(teamBasePrice));
   }, [teamBasePrice]);
 
   useEffect(() => {
-    setOwnerNameInput(currentTeam?.ownerName || '');
-  }, [currentTeam?.id, currentTeam?.ownerName]);
+    const teamChanged = prevTeamIdRef.current !== currentTeam?.id;
+    prevTeamIdRef.current = currentTeam?.id;
+
+    if (teamChanged) {
+      if (ownerSyncTimerRef.current) {
+        clearTimeout(ownerSyncTimerRef.current);
+        ownerSyncTimerRef.current = null;
+      }
+      isEditingOwnerRef.current = false;
+      setOwnerNameInput(currentTeam?.ownerName || syncedHighestBidder || '');
+      return;
+    }
+
+    if (!isEditingOwnerRef.current) {
+      setOwnerNameInput(currentTeam?.ownerName || syncedHighestBidder || '');
+    }
+  }, [currentTeam?.id, currentTeam?.ownerName, syncedHighestBidder]);
+
+  useEffect(() => {
+    return () => {
+      if (ownerSyncTimerRef.current) {
+        clearTimeout(ownerSyncTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     const dialog = tvDialogRef.current;
@@ -168,11 +219,18 @@ export function TeamAuctionStage({
   };
 
   const effectiveLotFloorBid = Math.max(teamBasePrice, Number(currentTeam?.teamLastBid ?? 0));
+  const activeHighestBidder =
+    normalizeOptionalText(ownerNameInput) ?? syncedHighestBidder ?? null;
+  const carriedHighestBidder =
+    currentTeam?.teamLastBid && currentTeam.teamLastBid > teamBasePrice
+      ? normalizeOptionalText(currentTeam.teamHighestBidderName) ?? null
+      : null;
 
   const {
     bidAmount,
     incrementBid,
     resetToBasePrice,
+    selectBidderTeam,
     handleInputChange,
     commitInput,
     cancelPendingSync,
@@ -181,6 +239,8 @@ export function TeamAuctionStage({
     basePrice: effectiveLotFloorBid,
     syncedCurrentBid: currentTeamBid,
     activeStateTeamId,
+    selectedBidderName: activeHighestBidder,
+    resetBidderOnReset: carriedHighestBidder,
     onSyncLiveBid: onSyncTeamLiveBid,
   });
 
@@ -226,8 +286,8 @@ export function TeamAuctionStage({
 
   useEffect(() => {
     if (!currentTeam || isTeamSold) return;
-    onDraftTeamBidChange?.(currentTeam.id, liveNumericBid);
-  }, [currentTeam, isTeamSold, liveNumericBid, onDraftTeamBidChange]);
+    onDraftTeamBidChange?.(currentTeam.id, liveNumericBid, activeHighestBidder);
+  }, [currentTeam, isTeamSold, liveNumericBid, activeHighestBidder, onDraftTeamBidChange]);
 
   const handleApplyBasePrice = async () => {
     const parsed = Math.round(Number(basePriceDraft) || 0);
@@ -255,6 +315,11 @@ export function TeamAuctionStage({
       return;
     }
     cancelPendingSync();
+    if (ownerSyncTimerRef.current) {
+      clearTimeout(ownerSyncTimerRef.current);
+      ownerSyncTimerRef.current = null;
+    }
+    isEditingOwnerRef.current = false;
     setIsSubmitting(true);
     try {
       await onDecideTeamSold?.(currentTeam.id, cleanOwner, bidAmount);
@@ -265,13 +330,55 @@ export function TeamAuctionStage({
 
   const handlePassTeamUnsold = async () => {
     if (!currentTeam || isTeamSold) return;
+    const cleanOwner = ownerNameInput.trim();
+    const hasBidActivity =
+      liveNumericBid > teamBasePrice ||
+      (activeStateTeamId === currentTeam.id && teamBidStatus === 'bidding') ||
+      hasCarriedBid;
+    if (!cleanOwner && hasBidActivity) {
+      toast.error(
+        `Enter the Highest Bidder / Owner name for ${currentTeam.name} before passing to Round #${teamAuctionRound + 1}.`,
+      );
+      ownerInputRef.current?.focus();
+      return;
+    }
     cancelPendingSync();
+    if (ownerSyncTimerRef.current) {
+      clearTimeout(ownerSyncTimerRef.current);
+      ownerSyncTimerRef.current = null;
+    }
+    isEditingOwnerRef.current = false;
     setIsSubmitting(true);
     try {
-      await onDecideTeamUnsold?.(currentTeam.id, bidAmount);
+      await onDecideTeamUnsold?.(currentTeam.id, bidAmount, cleanOwner || null);
     } finally {
       setIsSubmitting(false);
     }
+  };
+
+  const handleOwnerNameChange = (nextValue: string) => {
+    isEditingOwnerRef.current = true;
+    setOwnerNameInput(nextValue);
+    if (ownerSyncTimerRef.current) {
+      clearTimeout(ownerSyncTimerRef.current);
+      ownerSyncTimerRef.current = null;
+    }
+    if (!currentTeam || isTeamSold) return;
+    const normalized = nextValue.trim() || null;
+    ownerSyncTimerRef.current = setTimeout(() => {
+      ownerSyncTimerRef.current = null;
+      selectBidderTeam(normalized);
+    }, 400);
+  };
+
+  const handleOwnerNameBlur = () => {
+    if (ownerSyncTimerRef.current) {
+      clearTimeout(ownerSyncTimerRef.current);
+      ownerSyncTimerRef.current = null;
+    }
+    isEditingOwnerRef.current = false;
+    if (!currentTeam || isTeamSold) return;
+    selectBidderTeam(ownerNameInput.trim() || null);
   };
 
   const handleSwitchToPlayerAuctionClick = () => {
@@ -538,14 +645,21 @@ export function TeamAuctionStage({
                       Won at {formatMoney(currentTeam.teamSoldPrice ?? displayedBid)}
                     </span>
                   </div>
+                ) : isTeamUnsold ? (
+                  <div className="flex flex-col items-start sm:items-end gap-1 shrink-0">
+                    <Badge variant="destructive" className="px-3.5 py-1.5 text-xs font-black">
+                      PASSED TO ROUND #{teamAuctionRound + 1}
+                    </Badge>
+                    {syncedHighestBidder && (
+                      <span className="text-[11px] font-bold text-amber-300">
+                        👑 Highest Bidder: {syncedHighestBidder}
+                      </span>
+                    )}
+                  </div>
                 ) : isLiveBidding ? (
                   <Badge className="bg-amber-500/15 text-amber-300 border border-amber-500/40 px-3 py-1 text-xs font-black shrink-0 self-start sm:self-center gap-1.5">
                     <Radio className="w-3.5 h-3.5 text-red-400 animate-pulse" />
                     LIVE TEAM BIDDING
-                  </Badge>
-                ) : isTeamUnsold ? (
-                  <Badge variant="destructive" className="px-3.5 py-1.5 text-xs font-black shrink-0 self-start sm:self-center">
-                    PASSED TO ROUND #{teamAuctionRound + 1}
                   </Badge>
                 ) : (
                   <Badge className="bg-amber-500/15 text-amber-300 border border-amber-500/40 px-3 py-1 text-xs font-black shrink-0 self-start sm:self-center gap-1.5">
@@ -631,6 +745,12 @@ export function TeamAuctionStage({
                   <span className="block text-3xl sm:text-4xl font-mono font-black text-amber-400">
                     {formatMoney(liveNumericBid)}
                   </span>
+                  {!isTeamSold && activeHighestBidder && (
+                    <span className="mt-1 inline-flex items-center gap-1 rounded-lg border border-amber-400/40 bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-bold text-amber-200">
+                      <Crown className="w-3 h-3 text-amber-400 shrink-0" />
+                      Highest Bidder: {activeHighestBidder}
+                    </span>
+                  )}
                 </div>
               </div>
             </CardContent>
@@ -706,17 +826,22 @@ export function TeamAuctionStage({
                       <div className="space-y-1.5">
                         <Label htmlFor={ownerInputId} className="text-xs font-bold flex items-center gap-1.5">
                           <Users className="w-3.5 h-3.5 text-amber-400" />
-                          Winning Owner Name (for {currentTeam.name})
+                          Highest Bidder / Owner Name (for {currentTeam.name})
                         </Label>
                         <Input
+                          ref={ownerInputRef}
                           id={ownerInputId}
                           type="text"
-                          placeholder="Type owner full name..."
+                          placeholder="Type highest bidder / owner full name..."
                           disabled={isTeamSold || isSubmitting}
                           value={ownerNameInput}
-                          onChange={(e) => setOwnerNameInput(e.target.value)}
+                          onChange={(e) => handleOwnerNameChange(e.target.value)}
+                          onBlur={handleOwnerNameBlur}
                           className="h-11 text-sm font-semibold bg-background/70 border-white/15"
                         />
+                        <p className="text-[11px] text-muted-foreground">
+                          Used for Hammer SOLD, and saved as Highest Bidder if passed to Round #{teamAuctionRound + 1}.
+                        </p>
                       </div>
 
                       <Button
@@ -739,8 +864,11 @@ export function TeamAuctionStage({
                       onClick={handlePassTeamUnsold}
                       className="flex-1 h-10 text-xs font-bold gap-1.5"
                     >
-                      <XCircle className="w-4 h-4" />
-                      Pass to Round #{teamAuctionRound + 1}
+                      <XCircle className="w-4 h-4 shrink-0" />
+                      <span className="truncate">
+                        Pass to Round #{teamAuctionRound + 1}
+                        {ownerNameInput.trim() ? ` (Save: ${ownerNameInput.trim()})` : ''}
+                      </span>
                     </Button>
 
                     {(isTeamSold || isTeamUnsold) && (
@@ -771,7 +899,15 @@ export function TeamAuctionStage({
                           <div className="min-w-0">
                             <p className="text-xs font-bold text-foreground truncate">{t.name}</p>
                             <p className="text-[10px] text-muted-foreground truncate">
-                              {sold ? `Owner: ${t.ownerName}` : t.teamAuctionStatus === 'unsold' ? 'Passed -> Next Round' : 'Awaiting Bid'}
+                              {sold
+                                ? `Owner: ${t.ownerName}`
+                                : t.teamAuctionStatus === 'unsold'
+                                  ? t.teamHighestBidderName
+                                    ? `Highest: ${t.teamHighestBidderName} -> Next Round`
+                                    : 'Passed -> Next Round'
+                                  : t.teamHighestBidderName
+                                    ? `Highest: ${t.teamHighestBidderName}`
+                                    : 'Awaiting Bid'}
                             </p>
                           </div>
                         </div>
@@ -866,12 +1002,14 @@ export function TeamAuctionStage({
                       {isSold
                         ? `👑 Owner: ${team.ownerName} (${formatMoney(team.teamSoldPrice ?? teamBasePrice)})`
                         : isSelected && liveNumericBid > teamBasePrice
-                          ? `🔥 Live Bid: ${formatMoney(liveNumericBid)}`
+                          ? `🔥 Live Bid: ${formatMoney(liveNumericBid)}${activeHighestBidder ? ` • ${activeHighestBidder}` : ''}`
                           : isUnsold
-                            ? `⏭️ Passed @ ${formatMoney(Math.max(teamBasePrice, Number(team.teamLastBid ?? 0)))} -> Round #${teamAuctionRound + 1}`
+                            ? `⏭️ ${team.teamHighestBidderName ? `${team.teamHighestBidderName} @ ` : 'Passed @ '}${formatMoney(Math.max(teamBasePrice, Number(team.teamLastBid ?? 0)))} -> Round #${teamAuctionRound + 1}`
                             : team.teamLastBid && team.teamLastBid > teamBasePrice
-                              ? `🔥 Carried Bid: ${formatMoney(team.teamLastBid)}`
-                              : `Player Purse Ready: ${formatMoney(team.remainingPurse ?? DEFAULT_TEAM_INITIAL_PURSE)}`}
+                              ? `🔥 Carried: ${team.teamHighestBidderName ? `${team.teamHighestBidderName} @ ` : ''}${formatMoney(team.teamLastBid)}`
+                              : team.teamHighestBidderName
+                                ? `🔥 Highest: ${team.teamHighestBidderName} (${formatMoney(teamBasePrice)})`
+                                : `Player Purse Ready: ${formatMoney(team.remainingPurse ?? DEFAULT_TEAM_INITIAL_PURSE)}`}
                     </p>
                   </div>
                 </button>
@@ -899,6 +1037,7 @@ export function TeamAuctionStage({
           teamAuctionRound={teamAuctionRound}
           currentTeamBid={liveNumericBid}
           teamBidStatus={isLiveBidding ? 'bidding' : teamBidStatus}
+          teamHighestBidderName={activeHighestBidder}
           isAdmin={isAdmin}
           onPrev={onPrevTeam}
           onNext={onNextTeam}

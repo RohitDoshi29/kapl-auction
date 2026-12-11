@@ -83,7 +83,11 @@ export default function Auction() {
   const [showEarlyPlayerStartDialog, setShowEarlyPlayerStartDialog] = useState(false);
   const [isTvOpen, setIsTvOpen] = useState(false);
   const [isTvFullscreen, setIsTvFullscreen] = useState(false);
-  const [draftTeamBid, setDraftTeamBid] = useState<{ targetId: string; amount: number } | null>(null);
+  const [draftTeamBid, setDraftTeamBid] = useState<{
+    targetId: string;
+    amount: number;
+    bidderName?: string | null;
+  } | null>(null);
   const [draftPlayerBid, setDraftPlayerBid] = useState<{ targetId: string; amount: number } | null>(null);
   const tvDialogRef = useRef<HTMLDialogElement>(null);
 
@@ -122,11 +126,19 @@ export default function Auction() {
     }
   };
 
-  const handleDraftTeamBidChange = useCallback((targetId: string, amount: number) => {
-    setDraftTeamBid((prev) =>
-      prev && prev.targetId === targetId && prev.amount === amount ? prev : { targetId, amount },
-    );
-  }, []);
+  const handleDraftTeamBidChange = useCallback(
+    (targetId: string, amount: number, bidderName?: string | null) => {
+      setDraftTeamBid((prev) =>
+        prev &&
+        prev.targetId === targetId &&
+        prev.amount === amount &&
+        prev.bidderName === bidderName
+          ? prev
+          : { targetId, amount, bidderName },
+      );
+    },
+    [],
+  );
 
   const handleDraftPlayerBidChange = useCallback((targetId: string, amount: number) => {
     setDraftPlayerBid((prev) =>
@@ -149,6 +161,25 @@ export default function Auction() {
         : floor;
     const draft = draftTeamBid?.targetId === currentTeam.id ? draftTeamBid.amount : floor;
     return Math.max(floor, synced, draft);
+  })();
+
+  const resolvedTvTeamHighestBidder = (() => {
+    if (!currentTeam) return null;
+    if (currentTeam.teamAuctionStatus === 'sold' || currentTeam.ownerName) {
+      return currentTeam.ownerName || null;
+    }
+    const draftBidder =
+      draftTeamBid?.targetId === currentTeam.id && draftTeamBid.bidderName !== undefined
+        ? draftTeamBid.bidderName
+        : undefined;
+    if (draftBidder !== undefined) return draftBidder;
+    if (
+      auctionState?.currentTeamId === currentTeam.id &&
+      auctionState?.teamHighestBidderName !== undefined
+    ) {
+      return auctionState.teamHighestBidderName ?? null;
+    }
+    return currentTeam.teamHighestBidderName ?? null;
   })();
 
   const resolvedTvPlayerBid = (() => {
@@ -454,6 +485,7 @@ export default function Auction() {
                 teamAuctionRound={auctionState?.teamAuctionRound}
                 currentTeamBid={auctionState?.currentTeamBid}
                 teamBidStatus={auctionState?.teamBidStatus}
+                teamHighestBidderName={auctionState?.teamHighestBidderName}
                 activeStateTeamId={auctionState?.currentTeamId}
                 salesHistory={salesHistory}
                 onSpotlightTeam={isAdmin ? spotlightTeam : undefined}
@@ -613,6 +645,7 @@ export default function Auction() {
             ? 'bidding'
             : auctionState?.teamBidStatus
         }
+        teamHighestBidderName={resolvedTvTeamHighestBidder}
         isAdmin={isAdmin}
         onPrev={isAdmin ? () => (isTeamAuctionPhase ? nextTeamInRound('prev') : nextPlayer('prev')) : undefined}
         onNext={isAdmin ? () => (isTeamAuctionPhase ? nextTeamInRound('next') : nextPlayer('next')) : undefined}

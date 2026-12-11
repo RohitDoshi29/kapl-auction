@@ -58,6 +58,7 @@ interface BigScreenTvStageProps {
   teamAuctionRound?: number;
   currentTeamBid?: number;
   teamBidStatus?: AuctionState['teamBidStatus'];
+  teamHighestBidderName?: string | null;
   isAdmin?: boolean;
   onPrev?: () => void;
   onNext?: () => void;
@@ -107,6 +108,7 @@ function LiveBidPanel({
   lotKey,
   bidPopTick,
   leadingTeam = null,
+  leadingBidderLabel = null,
 }: {
   basePrice: number;
   bidAmount: number;
@@ -114,6 +116,7 @@ function LiveBidPanel({
   lotKey: string | null;
   bidPopTick: number;
   leadingTeam?: Team | null;
+  leadingBidderLabel?: string | null;
 }) {
   return (
     <div
@@ -154,6 +157,17 @@ function LiveBidPanel({
             <TeamBadge team={leadingTeam} size="sm" showName={false} className="shrink-0" />
             <span className="text-xs sm:text-sm font-black uppercase tracking-wider text-amber-200 truncate">
               Current Bid By {leadingTeam.name}
+            </span>
+          </div>
+        )}
+        {!leadingTeam && leadingBidderLabel && (
+          <div
+            key={leadingBidderLabel}
+            className="kapl-tv-bid-pop mt-2 inline-flex items-center justify-center gap-2 rounded-xl border border-amber-400/60 bg-amber-500/20 px-3 py-1 max-w-full shadow-sm"
+          >
+            <Crown className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+            <span className="text-xs sm:text-sm font-black uppercase tracking-wider text-amber-200 truncate">
+              Current Bid By {leadingBidderLabel}
             </span>
           </div>
         )}
@@ -252,6 +266,7 @@ export function BigScreenTvStage({
   teamAuctionRound = 1,
   currentTeamBid,
   teamBidStatus,
+  teamHighestBidderName,
   isAdmin = false,
   onPrev,
   onNext,
@@ -364,10 +379,19 @@ export function BigScreenTvStage({
     typeof currentTeamBid === 'number' && currentTeamBid > 0
       ? Math.max(activeTeamFloorBid, currentTeamBid)
       : activeTeamFloorBid;
+  const activeTeamHighestBidder = activeTeam
+    ? isTeamLotSold
+      ? activeTeam.ownerName || null
+      : teamHighestBidderName !== undefined
+        ? teamHighestBidderName
+        : activeTeam.teamHighestBidderName ?? null
+    : null;
   const isTeamLiveBidding = Boolean(
     activeTeam &&
       !isTeamLotSold &&
-      (liveTeamBidAmount > teamBasePrice || teamBidStatus === 'bidding'),
+      (liveTeamBidAmount > teamBasePrice ||
+        teamBidStatus === 'bidding' ||
+        Boolean(activeTeamHighestBidder)),
   );
 
   const stagePhase: AuctionPhase = isTeamPhase ? 'team' : 'player';
@@ -570,7 +594,9 @@ export function BigScreenTvStage({
               kind: 'unsold',
               headline: 'PASSED',
               subject: activeTeamName,
-              detail: `PASSED TO ROUND #${teamAuctionRound + 1}`,
+              detail: activeTeamHighestBidder
+                ? `HIGHEST BIDDER: ${activeTeamHighestBidder.toUpperCase()} (${formatMoney(liveTeamBidAmount)}) • ROUND #${teamAuctionRound + 1}`
+                : `PASSED TO ROUND #${teamAuctionRound + 1}`,
               roundLabel: `ROUND #${teamAuctionRound}`,
             }
           : {
@@ -613,6 +639,8 @@ export function BigScreenTvStage({
     activeTeamName,
     activeTeamOwnerName,
     activeTeamSoldPrice,
+    activeTeamHighestBidder,
+    liveTeamBidAmount,
     activePlayerName,
     activePlayerSoldPrice,
     assignedTeamName,
@@ -663,7 +691,11 @@ export function BigScreenTvStage({
         events.push({
           id: `team-stage-${activeTeam.id}`,
           tone: 'live',
-          text: `ROUND #${teamAuctionRound} • ON STAGE: ${activeTeam.name}${activeMarquee ? ` (Marquee: ${activeMarquee.name})` : ''} • Base ${formatMoney(teamBasePrice)}`,
+          text: `ROUND #${teamAuctionRound} • ON STAGE: ${activeTeam.name}${activeMarquee ? ` (Marquee: ${activeMarquee.name})` : ''} • ${
+            activeTeamHighestBidder
+              ? `Current Bid ${formatMoney(liveTeamBidAmount)} by ${activeTeamHighestBidder}`
+              : `Base ${formatMoney(teamBasePrice)}`
+          }`,
         });
       }
       for (const t of teams) {
@@ -677,7 +709,11 @@ export function BigScreenTvStage({
           events.push({
             id: `team-unsold-${t.id}`,
             tone: 'unsold',
-            text: `PASSED TO ROUND #${teamAuctionRound + 1}: ${t.name} (Bid ${formatMoney(Math.max(teamBasePrice, Number(t.teamLastBid ?? 0)))})`,
+            text: `PASSED TO ROUND #${teamAuctionRound + 1}: ${t.name} (${
+              t.teamHighestBidderName
+                ? `Highest: ${t.teamHighestBidderName} @ `
+                : 'Bid '
+            }${formatMoney(Math.max(teamBasePrice, Number(t.teamLastBid ?? 0)))})`,
           });
         }
       }
@@ -727,6 +763,8 @@ export function BigScreenTvStage({
     isTeamPhase,
     activeTeam,
     activeMarquee,
+    activeTeamHighestBidder,
+    liveTeamBidAmount,
     teamAuctionRound,
     teamBasePrice,
     teams,
@@ -899,14 +937,15 @@ export function BigScreenTvStage({
                         </div>
                         <Crown className="w-5 h-5 sm:w-6 sm:h-6 text-yellow-300 shrink-0 hidden sm:block" />
                       </div>
+                    ) : isTeamLotUnsold ? (
+                      <div className="inline-flex items-center gap-2 bg-destructive text-destructive-foreground px-5 py-2 rounded-full font-black text-xs sm:text-base shadow-lg max-w-full truncate">
+                        PASSED TO ROUND #{teamAuctionRound + 1}
+                        {activeTeamHighestBidder ? ` • HIGHEST: ${activeTeamHighestBidder.toUpperCase()}` : ''}
+                      </div>
                     ) : isTeamLiveBidding ? (
                       <div className="inline-flex items-center gap-2 bg-amber-500/15 border border-amber-400/50 text-amber-300 px-4 py-1.5 rounded-full font-black text-xs sm:text-sm tracking-wider uppercase">
                         <Radio className="w-3.5 h-3.5 text-red-400 animate-pulse" />
                         TEAM AUCTION • ROUND #{teamAuctionRound}
-                      </div>
-                    ) : isTeamLotUnsold ? (
-                      <div className="inline-flex items-center gap-2 bg-destructive text-destructive-foreground px-5 py-2 rounded-full font-black text-sm sm:text-lg shadow-lg">
-                        PASSED TO ROUND #{teamAuctionRound + 1}
                       </div>
                     ) : (
                       <div className="inline-flex items-center gap-2 bg-amber-500/15 border border-amber-400/50 text-amber-300 px-4 py-1.5 rounded-full font-black text-xs sm:text-sm tracking-wider uppercase">
@@ -994,9 +1033,10 @@ export function BigScreenTvStage({
                       <LiveBidPanel
                         basePrice={teamBasePrice}
                         bidAmount={liveTeamBidAmount}
-                        bidLabel="LIVE FRANCHISE BID"
+                        bidLabel={isTeamLotUnsold ? 'PASSED • CARRIED BID' : 'LIVE FRANCHISE BID'}
                         lotKey={lotKey}
                         bidPopTick={bidPopTick}
+                        leadingBidderLabel={activeTeamHighestBidder}
                       />
                     ) : (
                       <div
@@ -1228,7 +1268,13 @@ export function BigScreenTvStage({
                                 <Users className="w-2.5 h-2.5 text-amber-400 shrink-0" />
                                 <span className="truncate">
                                   {isTeamPhase
-                                    ? (hasOwner ? `Owner: ${t.ownerName}` : t.teamAuctionStatus === 'unsold' ? `Next Round` : `Purse: ${formatMoney(remainingPurse)}`)
+                                    ? (hasOwner
+                                        ? `Owner: ${t.ownerName}`
+                                        : t.teamAuctionStatus === 'unsold'
+                                          ? (t.teamHighestBidderName ? `Highest: ${t.teamHighestBidderName} • Next Rd` : `Next Round`)
+                                          : t.teamHighestBidderName
+                                            ? `Highest: ${t.teamHighestBidderName}`
+                                            : `Purse: ${formatMoney(remainingPurse)}`)
                                     : `Squad ${squadCount}/${maxSquad}`}
                                 </span>
                               </p>
@@ -1345,8 +1391,12 @@ export function BigScreenTvStage({
                             {tSold
                               ? `👑 ${t.ownerName}`
                               : tUnsold
-                                ? `⏭️ Next Round`
-                                : `⭐ ${marquee?.name || 'Franchise Lot'}`}
+                                ? t.teamHighestBidderName
+                                  ? `⏭️ Highest: ${t.teamHighestBidderName}`
+                                  : `⏭️ Next Round`
+                                : t.teamHighestBidderName
+                                  ? `🔥 Highest: ${t.teamHighestBidderName}`
+                                  : `⭐ ${marquee?.name || 'Franchise Lot'}`}
                           </p>
                         </div>
                         <span className="text-xs font-mono font-black text-amber-400 shrink-0">

@@ -129,6 +129,7 @@ export interface AuctionState {
   currentTeamId?: string | null;
   currentTeamBid?: number;
   teamBidStatus?: 'idle' | 'bidding' | 'sold' | 'unsold';
+  teamHighestBidderName?: string | null;
 }
 
 export interface Player {
@@ -171,6 +172,7 @@ export interface Team {
   teamAuctionStatus?: TeamAuctionStatus;
   teamSoldPrice?: number | null;
   teamLastBid?: number | null;
+  teamHighestBidderName?: string | null;
   teamAuctionRound?: number;
 }
 
