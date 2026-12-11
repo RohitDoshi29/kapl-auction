@@ -1723,23 +1723,28 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
     }
   };
 
-  // Lightweight live bid price sync for fast mic auctions (syncs running amount to Hall TV without ledger spam)
+  // Lightweight live bid price + leading team sync for fast mic auctions (syncs to Hall TV without ledger spam)
   const syncLiveBid = useCallback(
-    async (bidAmount: number, expectedPlayerId?: string) => {
+    async (bidAmount: number, expectedPlayerId?: string, bidderTeamId?: string | null) => {
       if (!isAdmin || !currentPlayer) return;
       if (expectedPlayerId && currentPlayer.id !== expectedPlayerId) return;
       if (currentPlayer.auctionStatus === 'sold') return;
 
       const minBasePrice = currentPlayer.basePrice || 100;
       const sanitizedAmount = Math.max(minBasePrice, Math.round(Number(bidAmount) || minBasePrice));
-      const nextStatus: AuctionState['status'] = sanitizedAmount > minBasePrice ? 'bidding' : 'idle';
+      const resolvedBidderId =
+        bidderTeamId !== undefined
+          ? bidderTeamId
+          : (auctionState?.highestBidderTeamId ?? null);
+      const nextStatus: AuctionState['status'] =
+        sanitizedAmount > minBasePrice || Boolean(resolvedBidderId) ? 'bidding' : 'idle';
       const now = new Date().toISOString();
 
       setAuctionState((prev) => ({
         ...(prev || createDefaultAuctionState(tournamentId)),
         currentPlayerId: currentPlayer.id,
         currentBid: sanitizedAmount,
-        highestBidderTeamId: null,
+        highestBidderTeamId: resolvedBidderId,
         bidHistory: prev?.bidHistory || [],
         status: nextStatus,
         timerEndsAt: prev?.timerEndsAt || null,
@@ -1748,7 +1753,7 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
 
       broadcastAuctionEvent('auction_bid_placed', {
         amount: sanitizedAmount,
-        teamId: null,
+        teamId: resolvedBidderId,
         playerId: currentPlayer.id,
         status: nextStatus,
         silent: true,
@@ -1762,7 +1767,7 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
             tournament_id: tournamentId,
             current_player_id: currentPlayer.id,
             current_bid: sanitizedAmount,
-            highest_bidder_team_id: null,
+            highest_bidder_team_id: resolvedBidderId,
             status: nextStatus,
             updated_at: now,
           }),
@@ -1772,7 +1777,14 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
         console.warn('Live bid sync background notice:', formatFirestoreError(dbErr));
       }
     },
-    [isAdmin, currentPlayer, auctionState?.id, tournamentId, broadcastAuctionEvent]
+    [
+      isAdmin,
+      currentPlayer,
+      auctionState?.id,
+      auctionState?.highestBidderTeamId,
+      tournamentId,
+      broadcastAuctionEvent,
+    ]
   );
 
   // ADMIN ACTION: Place Live Bid (Only Admin is permitted to conduct the auction)

@@ -12,7 +12,12 @@ interface LiveBidTargetOptions {
   soldPrice?: number | null;
   syncedCurrentBid?: number;
   activeStateTargetId?: string | null;
-  onSyncLiveBid?: (amount: number, expectedTargetId?: string) => Promise<void> | void;
+  selectedBidderTeamId?: string | null;
+  onSyncLiveBid?: (
+    amount: number,
+    expectedTargetId?: string,
+    bidderTeamId?: string | null,
+  ) => Promise<void> | void;
 }
 
 /**
@@ -26,6 +31,7 @@ function useTargetLiveBidSync({
   soldPrice,
   syncedCurrentBid,
   activeStateTargetId,
+  selectedBidderTeamId,
   onSyncLiveBid,
 }: LiveBidTargetOptions) {
   const resolveInitialAmount = () => {
@@ -98,15 +104,25 @@ function useTargetLiveBidSync({
   useEffect(() => () => cancelPendingSync(), [cancelPendingSync]);
 
   const syncImmediately = useCallback(
-    (nextAmount: number) => {
+    (nextAmount: number, bidderOverride?: string | null) => {
       cancelPendingSync();
       isEditingRef.current = false;
       if (!targetId || isSold) return;
       const sanitized = Math.max(basePrice, Math.round(nextAmount || 0));
       setAmountAndRef(sanitized);
-      onSyncLiveBid?.(sanitized, targetId);
+      const bidderToSync =
+        bidderOverride !== undefined ? bidderOverride : selectedBidderTeamId;
+      onSyncLiveBid?.(sanitized, targetId, bidderToSync);
     },
-    [targetId, isSold, basePrice, cancelPendingSync, setAmountAndRef, onSyncLiveBid]
+    [
+      targetId,
+      isSold,
+      basePrice,
+      selectedBidderTeamId,
+      cancelPendingSync,
+      setAmountAndRef,
+      onSyncLiveBid,
+    ]
   );
 
   const incrementBid = useCallback(
@@ -119,8 +135,20 @@ function useTargetLiveBidSync({
   );
 
   const resetToBasePrice = useCallback(() => {
-    syncImmediately(basePrice);
+    syncImmediately(basePrice, null);
   }, [basePrice, syncImmediately]);
+
+  const selectBidderTeam = useCallback(
+    (teamId: string | null) => {
+      cancelPendingSync();
+      isEditingRef.current = false;
+      if (!targetId || isSold) return;
+      const sanitized = Math.max(basePrice, Math.round(amountRef.current || basePrice));
+      setAmountAndRef(sanitized);
+      onSyncLiveBid?.(sanitized, targetId, teamId);
+    },
+    [targetId, isSold, basePrice, cancelPendingSync, setAmountAndRef, onSyncLiveBid]
+  );
 
   const handleInputChange = useCallback(
     (rawValue: string) => {
@@ -131,13 +159,22 @@ function useTargetLiveBidSync({
       if (!targetId || isSold) return;
       if (parsed >= basePrice) {
         const currentTargetId = targetId;
+        const bidderToSync = selectedBidderTeamId;
         debounceTimerRef.current = setTimeout(() => {
           debounceTimerRef.current = null;
-          onSyncLiveBid?.(Math.round(parsed), currentTargetId);
+          onSyncLiveBid?.(Math.round(parsed), currentTargetId, bidderToSync);
         }, 650);
       }
     },
-    [targetId, isSold, basePrice, setAmountAndRef, cancelPendingSync, onSyncLiveBid]
+    [
+      targetId,
+      isSold,
+      basePrice,
+      selectedBidderTeamId,
+      setAmountAndRef,
+      cancelPendingSync,
+      onSyncLiveBid,
+    ]
   );
 
   const commitInput = useCallback(() => {
@@ -149,6 +186,7 @@ function useTargetLiveBidSync({
     bidAmount,
     incrementBid,
     resetToBasePrice,
+    selectBidderTeam,
     handleInputChange,
     commitInput,
     cancelPendingSync,
@@ -159,7 +197,12 @@ interface UseLiveBidSyncOptions {
   player: PlayerRecord | null;
   syncedCurrentBid?: number;
   activeStatePlayerId?: string | null;
-  onSyncLiveBid?: (amount: number, expectedPlayerId?: string) => Promise<void> | void;
+  selectedBidderTeamId?: string | null;
+  onSyncLiveBid?: (
+    amount: number,
+    expectedPlayerId?: string,
+    bidderTeamId?: string | null,
+  ) => Promise<void> | void;
 }
 
 /**
@@ -169,6 +212,7 @@ export function useLiveBidSync({
   player,
   syncedCurrentBid,
   activeStatePlayerId,
+  selectedBidderTeamId,
   onSyncLiveBid,
 }: UseLiveBidSyncOptions) {
   return useTargetLiveBidSync({
@@ -178,6 +222,7 @@ export function useLiveBidSync({
     soldPrice: player?.soldPrice,
     syncedCurrentBid,
     activeStateTargetId: activeStatePlayerId,
+    selectedBidderTeamId,
     onSyncLiveBid,
   });
 }

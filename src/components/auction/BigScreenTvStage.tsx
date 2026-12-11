@@ -51,6 +51,7 @@ interface BigScreenTvStageProps {
   selectedAgeGroup?: AgeGroup | 'all';
   currentBid?: number;
   auctionStatus?: AuctionState['status'];
+  highestBidderTeamId?: string | null;
   auctionPhase?: AuctionPhase;
   currentTeam?: Team | null;
   teamBasePrice?: number;
@@ -105,12 +106,14 @@ function LiveBidPanel({
   bidLabel,
   lotKey,
   bidPopTick,
+  leadingTeam = null,
 }: {
   basePrice: number;
   bidAmount: number;
   bidLabel: string;
   lotKey: string | null;
   bidPopTick: number;
+  leadingTeam?: Team | null;
 }) {
   return (
     <div
@@ -143,6 +146,17 @@ function LiveBidPanel({
         >
           {formatMoney(bidAmount)}
         </span>
+        {leadingTeam && (
+          <div
+            key={leadingTeam.id}
+            className="kapl-tv-bid-pop mt-2 inline-flex items-center justify-center gap-2 rounded-xl border border-amber-400/60 bg-amber-500/20 px-3 py-1 max-w-full shadow-sm"
+          >
+            <TeamBadge team={leadingTeam} size="sm" showName={false} className="shrink-0" />
+            <span className="text-xs sm:text-sm font-black uppercase tracking-wider text-amber-200 truncate">
+              Current Bid By {leadingTeam.name}
+            </span>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -231,6 +245,7 @@ export function BigScreenTvStage({
   selectedAgeGroup = 'all',
   currentBid,
   auctionStatus,
+  highestBidderTeamId = null,
   auctionPhase = 'player',
   currentTeam = null,
   teamBasePrice = DEFAULT_TEAM_BASE_PRICE,
@@ -320,13 +335,21 @@ export function BigScreenTvStage({
     typeof currentBid === 'number' && currentBid > 0
       ? Math.max(playerBasePrice, currentBid)
       : playerBasePrice;
+  const leadingBidderTeam = useMemo(
+    () =>
+      highestBidderTeamId
+        ? (teams || []).find((t) => t.id === highestBidderTeamId) || null
+        : null,
+    [teams, highestBidderTeamId],
+  );
   const isLiveBidding =
     Boolean(player) &&
     !isSold &&
     !isUnsold &&
-    typeof currentBid === 'number' &&
-    currentBid > 0 &&
-    (auctionStatus === 'bidding' || auctionStatus === 'fair_warning' || currentBid > playerBasePrice);
+    (Boolean(leadingBidderTeam) ||
+      (typeof currentBid === 'number' &&
+        currentBid > 0 &&
+        (auctionStatus === 'bidding' || auctionStatus === 'fair_warning' || currentBid > playerBasePrice)));
   const assignedTeam = useMemo(
     () => (player?.teamId ? (teams || []).find((t) => t.id === player.teamId) || null : null),
     [teams, player?.teamId],
@@ -670,7 +693,10 @@ export function BigScreenTvStage({
       events.push({
         id: `stage-${player.id}`,
         tone: 'live',
-        text: `ON STAGE: ${player.name} (${formatPlayerRole(player.role)}) • Base Price ${formatMoney(player.basePrice)}`,
+        text:
+          isLiveBidding && leadingBidderTeam
+            ? `ON STAGE: ${player.name} (${formatPlayerRole(player.role)}) • Current Bid ${formatMoney(liveBidAmount)} by ${leadingBidderTeam.name}`
+            : `ON STAGE: ${player.name} (${formatPlayerRole(player.role)}) • Base Price ${formatMoney(player.basePrice)}`,
       });
     }
 
@@ -706,6 +732,9 @@ export function BigScreenTvStage({
     teams,
     teamStats,
     player,
+    isLiveBidding,
+    leadingBidderTeam,
+    liveBidAmount,
     salesHistory,
     soldCount,
     totalPlayers,
@@ -1134,6 +1163,7 @@ export function BigScreenTvStage({
                       bidLabel="LIVE CURRENT BID"
                       lotKey={lotKey}
                       bidPopTick={bidPopTick}
+                      leadingTeam={leadingBidderTeam}
                     />
                   ) : (
                     <div

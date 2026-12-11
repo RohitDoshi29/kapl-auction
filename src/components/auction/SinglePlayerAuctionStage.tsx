@@ -66,7 +66,11 @@ interface SinglePlayerAuctionStageProps {
   activeStatePlayerId?: string | null;
   auctionStatus?: AuctionState['status'];
   highestBidderTeamId?: string | null;
-  onSyncLiveBid?: (amount: number, expectedPlayerId?: string) => Promise<void> | void;
+  onSyncLiveBid?: (
+    amount: number,
+    expectedPlayerId?: string,
+    bidderTeamId?: string | null,
+  ) => Promise<void> | void;
   onDecideSold?: (playerId: string, teamId: string, amount: number) => void;
   onDecideUnsold?: (playerId: string) => void;
   onRevert?: (playerId: string) => void;
@@ -159,11 +163,15 @@ export function SinglePlayerAuctionStage({
 
   // Selected team for Admin hammer decision
   const [selectedTeamId, setSelectedTeamId] = useState<string>(teams?.[0]?.id || '');
+  const validSelectedTeamId = (teams || []).some((t) => t.id === selectedTeamId)
+    ? selectedTeamId
+    : teams?.[0]?.id || null;
 
   const {
     bidAmount: soldAmount,
     incrementBid,
     resetToBasePrice,
+    selectBidderTeam,
     handleInputChange,
     commitInput,
     cancelPendingSync,
@@ -171,6 +179,7 @@ export function SinglePlayerAuctionStage({
     player,
     syncedCurrentBid: currentBid,
     activeStatePlayerId,
+    selectedBidderTeamId: validSelectedTeamId,
     onSyncLiveBid,
   });
 
@@ -709,7 +718,11 @@ export function SinglePlayerAuctionStage({
                       )}
                     </Label>
 
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    <div
+                      className={`grid gap-2 ${
+                        teams.length <= 2 ? 'grid-cols-2' : 'grid-cols-2 sm:grid-cols-4'
+                      }`}
+                    >
                       {teams.map((t) => {
                         const isSelected = t.id === selectedTeamId;
                         const tSquadCount = t.players?.length || 0;
@@ -727,6 +740,9 @@ export function SinglePlayerAuctionStage({
                             onClick={() => {
                               setSelectedTeamId(t.id);
                               setActiveOwnerTeamId(t.id);
+                              if (!isSold && !isUnsold) {
+                                selectBidderTeam(t.id);
+                              }
                             }}
                             className={`flex flex-col items-center justify-center p-2.5 min-h-[56px] rounded-xl border text-center transition-all touch-manipulation ${
                               isSelected
@@ -1349,6 +1365,9 @@ export function SinglePlayerAuctionStage({
           }
           auctionStatus={
             !activeStatePlayerId || activeStatePlayerId === player.id ? auctionStatus : undefined
+          }
+          highestBidderTeamId={
+            !activeStatePlayerId || activeStatePlayerId === player.id ? highestBidderTeamId : undefined
           }
           isAdmin={isAdmin}
           onPrev={onPrev}

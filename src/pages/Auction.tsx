@@ -553,6 +553,7 @@ export default function Auction() {
                 currentPlayer={currentPlayer}
                 currentBid={auctionState?.currentBid}
                 activeStatePlayerId={auctionState?.currentPlayerId}
+                highestBidderTeamId={auctionState?.highestBidderTeamId}
                 tournamentId={activeTournamentId}
                 selectedAgeGroup={selectedAgeGroup}
                 onSelectAgeGroup={setSelectedAgeGroup}
@@ -594,6 +595,11 @@ export default function Auction() {
         auctionStatus={
           !auctionState?.currentPlayerId || auctionState.currentPlayerId === currentPlayer?.id
             ? auctionState?.status
+            : undefined
+        }
+        highestBidderTeamId={
+          !auctionState?.currentPlayerId || auctionState.currentPlayerId === currentPlayer?.id
+            ? auctionState?.highestBidderTeamId
             : undefined
         }
         auctionPhase={isTeamAuctionPhase ? 'team' : 'player'}

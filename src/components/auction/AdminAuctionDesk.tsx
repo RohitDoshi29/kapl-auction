@@ -53,6 +53,7 @@ interface AdminAuctionDeskProps {
   currentPlayer: PlayerRecord | null;
   currentBid?: number;
   activeStatePlayerId?: string | null;
+  highestBidderTeamId?: string | null;
   tournamentId?: string;
   onAddPlayer?: (data: {
     name: string;
@@ -68,7 +69,11 @@ interface AdminAuctionDeskProps {
     tournamentId?: string;
   }) => Promise<{ success: boolean; player?: PlayerRecord; error?: string }>;
   onSpotlightPlayer: (player: PlayerRecord) => void;
-  onSyncLiveBid?: (amount: number, expectedPlayerId?: string) => Promise<void> | void;
+  onSyncLiveBid?: (
+    amount: number,
+    expectedPlayerId?: string,
+    bidderTeamId?: string | null,
+  ) => Promise<void> | void;
   onDecideSold: (playerId: string, teamId: string, amount: number) => Promise<void> | void;
   onDecideUnsold: (playerId: string) => Promise<void> | void;
   onRevertStatus: (playerId: string) => Promise<void> | void;
@@ -91,6 +96,7 @@ export function AdminAuctionDesk({
   currentPlayer,
   currentBid,
   activeStatePlayerId,
+  highestBidderTeamId,
   tournamentId = 'kapl-3-mens',
   onAddPlayer,
   onSpotlightPlayer,
@@ -113,11 +119,15 @@ export function AdminAuctionDesk({
   // Bidding & Hammer Controls
   const [selectedTeamId, setSelectedTeamId] = useState<string>(teams[0]?.id || '');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const validSelectedTeamId = teams.some((t) => t.id === selectedTeamId)
+    ? selectedTeamId
+    : teams[0]?.id || null;
 
   const {
     bidAmount: soldPrice,
     incrementBid,
     resetToBasePrice,
+    selectBidderTeam,
     handleInputChange,
     commitInput,
     cancelPendingSync,
@@ -125,6 +135,7 @@ export function AdminAuctionDesk({
     player: currentPlayer,
     syncedCurrentBid: currentBid,
     activeStatePlayerId,
+    selectedBidderTeamId: validSelectedTeamId,
     onSyncLiveBid,
   });
 
@@ -151,6 +162,12 @@ export function AdminAuctionDesk({
       setSelectedTeamId(teams[0].id);
     }
   }, [teams, selectedTeamId]);
+
+  useEffect(() => {
+    if (highestBidderTeamId && teams.some((t) => t.id === highestBidderTeamId)) {
+      setSelectedTeamId(highestBidderTeamId);
+    }
+  }, [highestBidderTeamId, teams]);
 
   const selectedTeam = (teams || []).find((t) => t.id === selectedTeamId) || teams?.[0];
   const selectedTeamPurse = selectedTeam
@@ -428,7 +445,11 @@ export function AdminAuctionDesk({
                   <Label className="text-xs font-bold text-muted-foreground uppercase tracking-wider block mb-2">
                     1. Select Winning Franchise Team:
                   </Label>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  <div
+                    className={`grid gap-2 ${
+                      teams.length <= 2 ? 'grid-cols-2' : 'grid-cols-2 sm:grid-cols-4'
+                    }`}
+                  >
                     {teams.map((t) => {
                       const isSelected = t.id === selectedTeamId;
                       const squadCount = t.players?.length || 0;
@@ -442,7 +463,12 @@ export function AdminAuctionDesk({
                         <button
                           key={t.id}
                           type="button"
-                          onClick={() => setSelectedTeamId(t.id)}
+                          onClick={() => {
+                            setSelectedTeamId(t.id);
+                            if (!isCurrentSold && !isCurrentUnsold) {
+                              selectBidderTeam(t.id);
+                            }
+                          }}
                           className={`p-2.5 rounded-xl border text-left transition-all relative overflow-hidden flex flex-col justify-between ${
                             isSelected
                               ? 'border-amber-400 bg-amber-500/15 ring-2 ring-amber-400 shadow-md'
