@@ -110,7 +110,7 @@ export function AdminAuctionDesk({
   onRemovePlayer,
   autoAdvanceCountdown,
   onCancelAutoAdvance,
-  isAutoAdvanceEnabled = true,
+  isAutoAdvanceEnabled = false,
   onToggleAutoAdvance,
   selectedAgeGroup: propSelectedAgeGroup,
   onSelectAgeGroup,

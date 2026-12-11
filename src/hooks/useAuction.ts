@@ -287,9 +287,9 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
   const timerRef = useRef<NodeJS.Timeout | null>(null);
   const fetchDataDebounceRef = useRef<NodeJS.Timeout | null>(null);
 
-  // Auto-advance celebration countdown state & refs
+  // Auto-advance celebration countdown state & refs (disabled by default so admin advances manually)
   const [autoAdvanceCountdown, setAutoAdvanceCountdown] = useState<number | null>(null);
-  const [isAutoAdvanceEnabled, setIsAutoAdvanceEnabled] = useState<boolean>(true);
+  const [isAutoAdvanceEnabled, setIsAutoAdvanceEnabled] = useState<boolean>(false);
   const autoAdvanceTimerRef = useRef<NodeJS.Timeout | null>(null);
   const autoAdvanceIntervalRef = useRef<NodeJS.Timeout | null>(null);
 
@@ -298,6 +298,34 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
     if (autoAdvanceIntervalRef.current) clearInterval(autoAdvanceIntervalRef.current);
     setAutoAdvanceCountdown(null);
   }, []);
+
+  /**
+   * Schedules an optional countdown to spotlight the next pending candidate.
+   * Only runs when explicitly enabled by the admin.
+   */
+  const scheduleAutoAdvance = useCallback(
+    (nextCandidate: PlayerRecord | undefined, onAdvance: (player: PlayerRecord) => void) => {
+      cancelAutoAdvance();
+      if (!isAdmin || !isAutoAdvanceEnabled || !nextCandidate) return;
+
+      let secondsLeft = 3;
+      setAutoAdvanceCountdown(secondsLeft);
+      autoAdvanceIntervalRef.current = setInterval(() => {
+        secondsLeft -= 1;
+        if (secondsLeft <= 0) {
+          if (autoAdvanceIntervalRef.current) clearInterval(autoAdvanceIntervalRef.current);
+        } else {
+          setAutoAdvanceCountdown(secondsLeft);
+        }
+      }, 1000);
+
+      autoAdvanceTimerRef.current = setTimeout(() => {
+        setAutoAdvanceCountdown(null);
+        onAdvance(nextCandidate);
+      }, 3500);
+    },
+    [cancelAutoAdvance, isAdmin, isAutoAdvanceEnabled]
+  );
 
   useEffect(() => {
     if (initialTournamentId !== tournamentId) {
@@ -2113,26 +2141,9 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
     playAuctionGavel();
     triggerQuickBurst();
 
-    // Auto-advance to next pending player with 3.5s celebration window (Admin only)
+    // Stay on sold candidate by default until admin manually selects next player
     const remainingPending = updatedPool.filter((p) => matchesActiveRound(p) && p.auctionStatus === 'pending' && p.id !== targetPlayer.id);
-    if (isAdmin && remainingPending.length > 0 && isAutoAdvanceEnabled) {
-      cancelAutoAdvance();
-      let secondsLeft = 3;
-      setAutoAdvanceCountdown(secondsLeft);
-      autoAdvanceIntervalRef.current = setInterval(() => {
-        secondsLeft -= 1;
-        if (secondsLeft <= 0) {
-          if (autoAdvanceIntervalRef.current) clearInterval(autoAdvanceIntervalRef.current);
-        } else {
-          setAutoAdvanceCountdown(secondsLeft);
-        }
-      }, 1000);
-
-      autoAdvanceTimerRef.current = setTimeout(() => {
-        setAutoAdvanceCountdown(null);
-        spotlightPlayer(remainingPending[0]);
-      }, 3500);
-    }
+    scheduleAutoAdvance(remainingPending[0], spotlightPlayer);
   };
 
   // ADMIN ACTION: Decide UNSOLD
@@ -2187,26 +2198,9 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
 
     toast.warning(`❌ ${targetPlayer.name} marked UNSOLD.`);
 
-    // Auto-advance to next pending player with 3.5s window (Admin only)
+    // Stay on unsold candidate by default until admin manually selects next player
     const remainingPending = updatedPool.filter((p) => matchesActiveRound(p) && p.auctionStatus === 'pending' && p.id !== targetPlayer.id);
-    if (isAdmin && remainingPending.length > 0 && isAutoAdvanceEnabled) {
-      cancelAutoAdvance();
-      let secondsLeft = 3;
-      setAutoAdvanceCountdown(secondsLeft);
-      autoAdvanceIntervalRef.current = setInterval(() => {
-        secondsLeft -= 1;
-        if (secondsLeft <= 0) {
-          if (autoAdvanceIntervalRef.current) clearInterval(autoAdvanceIntervalRef.current);
-        } else {
-          setAutoAdvanceCountdown(secondsLeft);
-        }
-      }, 1000);
-
-      autoAdvanceTimerRef.current = setTimeout(() => {
-        setAutoAdvanceCountdown(null);
-        spotlightPlayer(remainingPending[0]);
-      }, 3500);
-    }
+    scheduleAutoAdvance(remainingPending[0], spotlightPlayer);
 
     try {
       const now = new Date().toISOString();
