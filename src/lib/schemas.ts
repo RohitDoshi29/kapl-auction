@@ -24,6 +24,7 @@ export const PlayerInputSchema = z.object({
     z.string().url('Invalid photo URL').nullable().optional().or(z.literal(''))
   ),
   gender: z.enum(['male', 'female']),
+  age: z.number().int().min(5, 'Minimum age is 5').max(95, 'Maximum age is 95').nullable().optional(),
   ageGroup: z.enum(['mens', 'womens', 'boys', 'girls']).optional(),
   tournamentId: z.string().min(1, 'Tournament is required'),
 });

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { AgeGroup, AuctionPhase, AuctionState, DEFAULT_TEAM_INITIAL_PURSE, PlayerRecord, PlayerRole, Team } from '@/lib/cricketTypes';
+import { AgeGroup, AgeSectionFilter, AuctionPhase, AuctionState, DEFAULT_TEAM_INITIAL_PURSE, PlayerRecord, PlayerRole, Team } from '@/lib/cricketTypes';
 import {
+  formatAgeBracket,
   formatAgeGroup,
   formatMoney,
   formatMultilineInline,
@@ -8,6 +9,7 @@ import {
   formatPlayerRole,
   getPlayerStatusLabel,
   inferAgeGroup,
+  resolvePlayerAgeBracket,
   resolveTeamMarqueePlayer,
 } from '@/lib/utils';
 import { AuctionSaleLog } from '@/hooks/useAuction';
@@ -49,6 +51,7 @@ interface BigScreenTvStageProps {
   tournamentId: string;
   selectedCategory?: PlayerRole | 'all';
   selectedAgeGroup?: AgeGroup | 'all';
+  selectedAgeBracket?: AgeSectionFilter;
   currentBid?: number;
   auctionStatus?: AuctionState['status'];
   highestBidderTeamId?: string | null;
@@ -257,6 +260,7 @@ export function BigScreenTvStage({
   tournamentId,
   selectedCategory = 'all',
   selectedAgeGroup = 'all',
+  selectedAgeBracket = 'all',
   currentBid,
   auctionStatus,
   highestBidderTeamId = null,
@@ -667,7 +671,7 @@ export function BigScreenTvStage({
     return { soldCount: sold, pendingCount: pending, totalPlayers: total };
   }, [playerPool]);
 
-  // Sync queue with active round category & age group while keeping spotlighted player highlighted at #1
+  // Sync queue with active round category, age section & age group while keeping spotlighted player highlighted at #1
   const auctionQueue = useMemo(() => {
     if (!player) return [];
     const pendingOthers = playerPool.filter(
@@ -677,10 +681,11 @@ export function BigScreenTvStage({
         (selectedCategory === 'all' || item.role === selectedCategory) &&
         (selectedAgeGroup === 'all' ||
           inferAgeGroup(item.tournamentId || tournamentId, item.gender, item.ageGroup) ===
-            selectedAgeGroup),
+            selectedAgeGroup) &&
+        (selectedAgeBracket === 'all' || resolvePlayerAgeBracket(item) === selectedAgeBracket),
     );
     return [player, ...pendingOthers];
-  }, [playerPool, player, selectedCategory, selectedAgeGroup, tournamentId]);
+  }, [playerPool, player, selectedCategory, selectedAgeGroup, selectedAgeBracket, tournamentId]);
 
   // Real application events only — never fabricate bid activity
   const tickerItems = useMemo(() => {
@@ -841,7 +846,7 @@ export function BigScreenTvStage({
                     {tournamentId === 'kapl-3-womens' ? "Women's League" : "Men's League"}
                     {isTeamPhase
                       ? ` • Team Auction • Round #${teamAuctionRound}`
-                      : `${selectedAgeGroup !== 'all' ? ` • ${formatAgeGroup(selectedAgeGroup)}` : ''} • ${CATEGORY_ROUND_LABELS[selectedCategory]}`}
+                      : `${selectedAgeBracket !== 'all' ? ` • ${formatAgeBracket(selectedAgeBracket)}` : ''}${selectedAgeGroup !== 'all' ? ` • ${formatAgeGroup(selectedAgeGroup)}` : ''} • ${CATEGORY_ROUND_LABELS[selectedCategory]}`}
                   </Badge>
                 </div>
               </div>
@@ -1118,14 +1123,15 @@ export function BigScreenTvStage({
                     )}
                   </div>
 
-                  {/* Badges Row: Role, Gender (+ Age Group), New Player (when applicable) / History */}
+                  {/* Badges Row: Role, Gender (+ Age & Section), New Player (when applicable) / History */}
                   <div className="flex flex-wrap items-center justify-center gap-2 mb-1.5">
                     {getRoleBadge(player.role)}
                     <Badge
                       variant="outline"
                       className="text-xs font-bold border-cyan-500/35 text-cyan-300 bg-cyan-500/10"
                     >
-                      {genderLabel} • {formatAgeGroup(resolvedAgeGroup)}
+                      {player.age ? `Age ${player.age} yrs • ` : ''}
+                      {formatAgeBracket(resolvePlayerAgeBracket(player))} • {genderLabel}
                     </Badge>
                     {statusLabel === 'New Player' ? (
                       <Badge
@@ -1465,7 +1471,7 @@ export function BigScreenTvStage({
                           )}
                         </div>
                         <p className="text-[10px] text-muted-foreground capitalize truncate">
-                          {formatPlayerRole(item.role)} • {itemGender}
+                          {item.age ? `Age ${item.age} • ` : ''}{formatAgeBracket(resolvePlayerAgeBracket(item))} • {formatPlayerRole(item.role)} • {itemGender}
                         </p>
                       </div>
 

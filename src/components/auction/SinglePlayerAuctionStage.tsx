@@ -1,6 +1,8 @@
 import { useState, useEffect, useMemo, useRef, lazy, Suspense } from 'react';
-import { AgeGroup, AuctionState, DEFAULT_TEAM_INITIAL_PURSE, PlayerRecord, Team, PlayerRole } from '@/lib/cricketTypes';
+import { AgeGroup, AgeSectionFilter, AuctionState, DEFAULT_TEAM_INITIAL_PURSE, PlayerRecord, Team, PlayerRole } from '@/lib/cricketTypes';
 import {
+  comparePlayersByAge,
+  formatAgeBracket,
   formatAgeGroup,
   formatPlayerExperience,
   formatPlayerRole,
@@ -8,6 +10,7 @@ import {
   getPlayerStatusLabel,
   inferAgeGroup,
   isEmailTeamOwner,
+  resolvePlayerAgeBracket,
 } from '@/lib/utils';
 import { useAuth } from '@/contexts/AuthContext';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -46,6 +49,7 @@ import { AuctionSaleLog } from '@/hooks/useAuction';
 import { QUICK_BID_INCREMENTS, useLiveBidSync } from '@/hooks/useLiveBidSync';
 import { BigScreenTvStage } from '@/components/auction/BigScreenTvStage';
 import { PlayerHighlights } from '@/components/auction/PlayerHighlights';
+import { AgeSectionSelector } from '@/components/auction/AgeSectionSelector';
 const AddPlayerModal = lazy(() => import('@/components/auction/AddPlayerModal'));
 
 interface SinglePlayerAuctionStageProps {
@@ -56,6 +60,8 @@ interface SinglePlayerAuctionStageProps {
   tournamentId?: string;
   selectedCategory?: PlayerRole | 'all';
   selectedAgeGroup?: AgeGroup | 'all';
+  selectedAgeBracket?: AgeSectionFilter;
+  onSelectAgeBracket?: (bracket: AgeSectionFilter) => void;
   selectedPlayerId?: string;
   onAddPlayer?: (data: any) => Promise<any>;
   onResetAuction?: () => void;
@@ -89,6 +95,8 @@ export function SinglePlayerAuctionStage({
   tournamentId = 'kapl-3-mens',
   selectedCategory = 'all',
   selectedAgeGroup = 'all',
+  selectedAgeBracket = 'all',
+  onSelectAgeBracket,
   onAddPlayer,
   onResetAuction,
   onNext = () => {},
@@ -282,13 +290,19 @@ export function SinglePlayerAuctionStage({
     cleanUserEmail && isEmailTeamOwner(inspectedTeam, cleanUserEmail)
   );
 
-  // Upcoming candidates in queue (who are coming next)
+  // Upcoming candidates in queue (scoped to active age section & sorted age-wise)
   const upcomingCandidates = useMemo(() => {
     if (!playerPool || playerPool.length === 0) return [];
     return playerPool
-      .filter((p) => p.auctionStatus === 'pending' && p.id !== player?.id)
+      .filter(
+        (p) =>
+          p.auctionStatus === 'pending' &&
+          p.id !== player?.id &&
+          (selectedAgeBracket === 'all' || resolvePlayerAgeBracket(p) === selectedAgeBracket),
+      )
+      .sort(comparePlayersByAge)
       .slice(0, 5);
-  }, [playerPool, player?.id]);
+  }, [playerPool, player?.id, selectedAgeBracket]);
 
   const handleConfirmSale = () => {
     if (!player) return;
@@ -504,6 +518,22 @@ export function SinglePlayerAuctionStage({
         </div>
       </div>
 
+      {/* AGE SECTION BAR IN PLAYER AUCTION (9-13, 13-18, 18+) */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-card/85 backdrop-blur-md border border-amber-500/20 rounded-2xl p-2.5 px-3 sm:px-4 shadow-sm">
+        <AgeSectionSelector
+          players={selectedCategory === 'all' ? playerPool : playerPool.filter((p) => p.role === selectedCategory)}
+          selectedBracket={selectedAgeBracket}
+          onSelectBracket={(bracket) => onSelectAgeBracket?.(bracket)}
+          showSoldProgress
+          label="Age Section:"
+        />
+        {selectedAgeBracket !== 'all' && (
+          <span className="text-[11px] font-bold text-amber-300 shrink-0">
+            Active Section: {formatAgeBracket(selectedAgeBracket)}
+          </span>
+        )}
+      </div>
+
       {/* RECENT SALES TICKER */}
       {salesHistory && salesHistory.length > 0 && (
         <div className="flex items-center gap-2 overflow-x-auto py-2 px-3 bg-white/[0.02] border border-white/5 rounded-2xl text-xs scrollbar-hide">
@@ -595,6 +625,10 @@ export function SinglePlayerAuctionStage({
               <div className="w-full min-w-0">
                 <div className="mb-2 flex flex-wrap items-center justify-center gap-1.5">
                   {getRoleBadge(player.role)}
+                  <Badge variant="outline" className="text-[10px] font-bold border-cyan-500/35 text-cyan-300 bg-cyan-500/10">
+                    {player.age ? `Age ${player.age} yrs • ` : ''}
+                    {formatAgeBracket(resolvePlayerAgeBracket(player))}
+                  </Badge>
                   <Badge variant="outline" className="text-[10px] font-bold border-white/15 bg-white/[0.04]">
                     {formatAgeGroup(inferAgeGroup(player.tournamentId || tournamentId, player.gender, player.ageGroup))}
                   </Badge>
@@ -670,6 +704,13 @@ export function SinglePlayerAuctionStage({
                 <div className="flex justify-between items-center text-[11px]">
                   <span>Candidate Pool:</span>
                   <span className="font-semibold text-amber-400 capitalize">{formatPlayerRole(player.role)} ({playerPool.length} Pool)</span>
+                </div>
+                <div className="flex justify-between items-center text-[11px]">
+                  <span>Age Section:</span>
+                  <span className="font-semibold text-cyan-300">
+                    {player.age ? `${player.age} yrs • ` : ''}
+                    {formatAgeBracket(resolvePlayerAgeBracket(player))}
+                  </span>
                 </div>
                 <div className="flex justify-between items-center text-[11px]">
                   <span>Player History:</span>
@@ -1360,6 +1401,7 @@ export function SinglePlayerAuctionStage({
           tournamentId={tournamentId}
           selectedCategory={selectedCategory}
           selectedAgeGroup={selectedAgeGroup}
+          selectedAgeBracket={selectedAgeBracket}
           currentBid={
             !activeStatePlayerId || activeStatePlayerId === player.id ? currentBid : undefined
           }

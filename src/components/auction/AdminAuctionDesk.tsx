@@ -1,6 +1,18 @@
 import { useState, useEffect, useMemo, lazy, Suspense } from 'react';
-import { AgeGroup, DEFAULT_TEAM_INITIAL_PURSE, PlayerRecord, Team, PlayerRole } from '@/lib/cricketTypes';
-import { formatAgeGroup, formatPlayerExperience, formatPlayerRole, formatMoney, getPlayerStatusLabel, inferAgeGroup } from '@/lib/utils';
+import { AgeBracket, AgeGroup, AgeSectionFilter, DEFAULT_TEAM_INITIAL_PURSE, PlayerRecord, Team, PlayerRole } from '@/lib/cricketTypes';
+import {
+  AGE_BRACKET_SECTIONS,
+  comparePlayersByAge,
+  formatAgeBracket,
+  formatAgeGroup,
+  formatPlayerExperience,
+  formatPlayerRole,
+  formatMoney,
+  getPlayerStatusLabel,
+  inferAgeGroup,
+  resolvePlayerAgeBracket,
+} from '@/lib/utils';
+import { AgeSectionSelector } from '@/components/auction/AgeSectionSelector';
 import { AUCTION_CATEGORIES, AuctionSaleLog } from '@/hooks/useAuction';
 import { QUICK_BID_INCREMENTS, useLiveBidSync } from '@/hooks/useLiveBidSync';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
@@ -65,6 +77,7 @@ interface AdminAuctionDeskProps {
     mobileNumber?: string | null;
     photoUrl?: string | null;
     gender?: 'male' | 'female';
+    age?: number | null;
     ageGroup?: AgeGroup;
     tournamentId?: string;
   }) => Promise<{ success: boolean; player?: PlayerRecord; error?: string }>;
@@ -87,6 +100,8 @@ interface AdminAuctionDeskProps {
   onToggleAutoAdvance?: (val: boolean) => void;
   selectedAgeGroup?: AgeGroup | 'all';
   onSelectAgeGroup?: (ag: AgeGroup | 'all') => void;
+  selectedAgeBracket?: AgeSectionFilter;
+  onSelectAgeBracket?: (bracket: AgeSectionFilter) => void;
   salesHistory: AuctionSaleLog[];
 }
 
@@ -114,6 +129,8 @@ export function AdminAuctionDesk({
   onToggleAutoAdvance,
   selectedAgeGroup: propSelectedAgeGroup,
   onSelectAgeGroup,
+  selectedAgeBracket: propSelectedAgeBracket,
+  onSelectAgeBracket,
   salesHistory,
 }: AdminAuctionDeskProps) {
   // Bidding & Hammer Controls
@@ -143,10 +160,17 @@ export function AdminAuctionDesk({
   const [selectedRole, setSelectedRole] = useState<string>('all');
   const [selectedStatus, setSelectedStatus] = useState<string>('all');
   const [localSelectedAgeGroup, setLocalSelectedAgeGroup] = useState<AgeGroup | 'all'>('all');
+  const [localSelectedAgeBracket, setLocalSelectedAgeBracket] = useState<AgeSectionFilter>('all');
   const selectedAgeGroup = propSelectedAgeGroup !== undefined ? propSelectedAgeGroup : localSelectedAgeGroup;
   const setSelectedAgeGroup = (ag: AgeGroup | 'all') => {
     setLocalSelectedAgeGroup(ag);
     onSelectAgeGroup?.(ag);
+  };
+  const selectedAgeBracket =
+    propSelectedAgeBracket !== undefined ? propSelectedAgeBracket : localSelectedAgeBracket;
+  const setSelectedAgeBracket = (bracket: AgeSectionFilter) => {
+    setLocalSelectedAgeBracket(bracket);
+    onSelectAgeBracket?.(bracket);
   };
   const [searchQuery, setSearchQuery] = useState<string>('');
 
@@ -188,33 +212,57 @@ export function AdminAuctionDesk({
     return { total, sold, unsold, pending, totalSpent };
   }, [playerPool]);
 
-  // Filtered queue of players
+  // Filtered queue of players sorted age-wise
   const filteredQueue = useMemo(() => {
     const q = searchQuery.toLowerCase().trim();
-    return playerPool.filter((p) => {
-      // Role filter
-      if (selectedRole !== 'all' && p.role !== selectedRole) return false;
+    return playerPool
+      .filter((p) => {
+        // Role filter
+        if (selectedRole !== 'all' && p.role !== selectedRole) return false;
 
-      // Status filter
-      if (selectedStatus !== 'all' && p.auctionStatus !== selectedStatus) return false;
+        // Status filter
+        if (selectedStatus !== 'all' && p.auctionStatus !== selectedStatus) return false;
 
-      // Age group filter
-      if (selectedAgeGroup !== 'all') {
-        const resolvedAgeGroup = inferAgeGroup(p.tournamentId, p.gender, p.ageGroup);
-        if (resolvedAgeGroup !== selectedAgeGroup) return false;
-      }
+        // Age section (9-13 / 13-18 / 18+) filter
+        if (selectedAgeBracket !== 'all' && resolvePlayerAgeBracket(p) !== selectedAgeBracket) {
+          return false;
+        }
 
-      // Search query
-      if (q) {
-        const matchesName = (p.name || '').toLowerCase().includes(q);
-        const matchesRole = (p.role || '').toLowerCase().includes(q);
-        const matchesStyle = (p.battingStyle || '').toLowerCase().includes(q) || (p.bowlingStyle || '').toLowerCase().includes(q);
-        if (!matchesName && !matchesRole && !matchesStyle) return false;
-      }
+        // Age group filter
+        if (selectedAgeGroup !== 'all') {
+          const resolvedAgeGroup = inferAgeGroup(p.tournamentId, p.gender, p.ageGroup);
+          if (resolvedAgeGroup !== selectedAgeGroup) return false;
+        }
 
-      return true;
-    });
-  }, [playerPool, selectedRole, selectedStatus, selectedAgeGroup, searchQuery]);
+        // Search query
+        if (q) {
+          const matchesName = (p.name || '').toLowerCase().includes(q);
+          const matchesRole = (p.role || '').toLowerCase().includes(q);
+          const matchesStyle = (p.battingStyle || '').toLowerCase().includes(q) || (p.bowlingStyle || '').toLowerCase().includes(q);
+          if (!matchesName && !matchesRole && !matchesStyle) return false;
+        }
+
+        return true;
+      })
+      .sort(comparePlayersByAge);
+  }, [playerPool, selectedRole, selectedStatus, selectedAgeBracket, selectedAgeGroup, searchQuery]);
+
+  const groupedQueue = useMemo(() => {
+    const groups: Record<AgeBracket, PlayerRecord[]> = {
+      '9-13': [],
+      '13-18': [],
+      '18+': [],
+    };
+    for (const p of filteredQueue) {
+      groups[resolvePlayerAgeBracket(p)].push(p);
+    }
+    return groups;
+  }, [filteredQueue]);
+
+  const queueSections =
+    selectedAgeBracket === 'all'
+      ? AGE_BRACKET_SECTIONS
+      : AGE_BRACKET_SECTIONS.filter((s) => s.id === selectedAgeBracket);
 
   // Handle Hammer Sold
   const handleConfirmSold = async () => {
@@ -752,37 +800,45 @@ export function AdminAuctionDesk({
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-1.5 w-full lg:w-auto text-xs">
-              <span className="text-muted-foreground font-medium text-[11px] mr-1">Status:</span>
-              {(['all', 'pending', 'sold', 'unsold'] as const).map((st) => (
-                <button
-                  key={st}
-                  type="button"
-                  onClick={() => setSelectedStatus(st)}
-                  className={`px-2.5 sm:px-3 py-1.5 min-h-[40px] sm:min-h-0 rounded-lg text-xs font-bold capitalize transition-all ${
-                    selectedStatus === st
-                      ? 'bg-foreground text-background font-black'
-                      : 'bg-muted/40 text-muted-foreground hover:text-foreground'
-                  }`}
-                >
-                  {st}
-                </button>
-              ))}
-              <span className="text-muted-foreground font-medium text-[11px] ml-2 mr-1">Group:</span>
-              {(['all', 'mens', 'womens', 'boys', 'girls'] as const).map((ag) => (
-                <button
-                  key={ag}
-                  type="button"
-                  onClick={() => setSelectedAgeGroup(ag)}
-                  className={`px-2 py-1 min-h-[36px] sm:min-h-0 rounded-lg text-[11px] font-bold transition-all ${
-                    selectedAgeGroup === ag
-                      ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-                      : 'bg-muted/40 text-muted-foreground hover:text-foreground'
-                  }`}
-                >
-                  {ag === 'all' ? 'All' : formatAgeGroup(ag)}
-                </button>
-              ))}
+            <div className="space-y-2 w-full">
+              <AgeSectionSelector
+                players={selectedRole === 'all' ? playerPool : playerPool.filter((p) => p.role === selectedRole)}
+                selectedBracket={selectedAgeBracket}
+                onSelectBracket={setSelectedAgeBracket}
+                showSoldProgress
+              />
+              <div className="flex flex-wrap items-center gap-1.5 w-full lg:w-auto text-xs">
+                <span className="text-muted-foreground font-medium text-[11px] mr-1">Status:</span>
+                {(['all', 'pending', 'sold', 'unsold'] as const).map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => setSelectedStatus(st)}
+                    className={`px-2.5 sm:px-3 py-1.5 min-h-[40px] sm:min-h-0 rounded-lg text-xs font-bold capitalize transition-all ${
+                      selectedStatus === st
+                        ? 'bg-foreground text-background font-black'
+                        : 'bg-muted/40 text-muted-foreground hover:text-foreground'
+                    }`}
+                  >
+                    {st}
+                  </button>
+                ))}
+                <span className="text-muted-foreground font-medium text-[11px] ml-2 mr-1">Group:</span>
+                {(['all', 'mens', 'womens', 'boys', 'girls'] as const).map((ag) => (
+                  <button
+                    key={ag}
+                    type="button"
+                    onClick={() => setSelectedAgeGroup(ag)}
+                    className={`px-2 py-1 min-h-[36px] sm:min-h-0 rounded-lg text-[11px] font-bold transition-all ${
+                      selectedAgeGroup === ag
+                        ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                        : 'bg-muted/40 text-muted-foreground hover:text-foreground'
+                    }`}
+                  >
+                    {ag === 'all' ? 'All' : formatAgeGroup(ag)}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
         </CardHeader>
@@ -790,116 +846,137 @@ export function AdminAuctionDesk({
         <CardContent className="p-0">
           {/* Mobile Card Queue (< md) */}
           <div className="md:hidden divide-y divide-white/10">
-            {filteredQueue.length === 0 ? (
+            {filteredQueue.length === 0 && selectedAgeBracket !== 'all' ? (
               <div className="py-8 px-4 text-center text-xs text-muted-foreground">
-                No candidates found matching the selected filters.
+                No candidates found in {formatAgeBracket(selectedAgeBracket)}.
               </div>
             ) : (
-              filteredQueue.map((p) => {
-                const isSpotlight = currentPlayer?.id === p.id;
-                const assignedTeam = (teams || []).find((t) => t.id === p.teamId);
-                const isSold = p.auctionStatus === 'sold';
-                const isUnsold = p.auctionStatus === 'unsold';
-
+              queueSections.map((section) => {
+                const sectionPlayers = groupedQueue[section.id];
+                const isUnfiltered = selectedStatus === 'all' && !searchQuery.trim() && selectedAgeGroup === 'all';
+                if (sectionPlayers.length === 0 && !isUnfiltered && selectedAgeBracket === 'all') {
+                  return null;
+                }
                 return (
-                  <div
-                    key={p.id}
-                    className={`p-3.5 space-y-2.5 ${isSpotlight ? 'bg-amber-500/10' : ''}`}
-                  >
-                    <div className="flex items-start justify-between gap-2.5">
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <Avatar className="w-10 h-10 rounded-xl border border-white/10 shrink-0">
-                          <AvatarImage src={p.photoUrl || undefined} alt={p.name} loading="lazy" className="object-cover" />
-                          <AvatarFallback className="text-xs font-black bg-muted">
-                            {(p.name || 'P').slice(0, 2).toUpperCase()}
-                          </AvatarFallback>
-                        </Avatar>
-                        <div className="min-w-0">
-                          <p className="font-bold text-sm text-foreground truncate flex items-center gap-1.5">
-                            <span className="truncate">{p.name}</span>
-                            {p.isMarquee && (
-                              <Badge className="bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[9px] font-black px-1.5 py-0 shrink-0">
-                                ⭐ MARQUEE
-                              </Badge>
-                            )}
-                          </p>
-                          <p className="text-[11px] text-muted-foreground capitalize truncate">
-                            {formatPlayerRole(p.role)} • Base {formatMoney(p.basePrice)}
-                          </p>
-                          <p className="text-[10px] text-muted-foreground/90 truncate">
-                            {getPlayerStatusLabel(p.playerStatus, p.experience)}
-                            {formatPlayerExperience(p.experience) ? ` (${formatPlayerExperience(p.experience)})` : ''}
-                            {p.previousTeam ? ` • Prev: ${p.previousTeam}` : ''}
-                          </p>
-                          {assignedTeam && (
-                            <p className="text-[11px] font-semibold text-emerald-400 truncate mt-0.5">
-                              {assignedTeam.name}
-                            </p>
-                          )}
-                        </div>
-                      </div>
-                      <div className="shrink-0">
-                        {isSpotlight ? (
-                          <Badge className="bg-amber-500 text-slate-950 text-[10px] font-black gap-1">
-                            ON HAMMER
-                          </Badge>
-                        ) : isSold ? (
-                          <Badge className="bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 text-[10px] font-bold">
-                            SOLD {formatMoney(p.soldPrice || p.basePrice)}
-                          </Badge>
-                        ) : isUnsold ? (
-                          <Badge variant="destructive" className="text-[10px] font-bold">
-                            UNSOLD
-                          </Badge>
-                        ) : (
-                          <Badge variant="outline" className="text-[10px] text-muted-foreground">
-                            PENDING
-                          </Badge>
-                        )}
-                      </div>
+                  <div key={section.id} className="divide-y divide-white/10">
+                    <div className="px-3.5 py-2 bg-amber-500/10 border-y border-amber-500/20 flex items-center justify-between text-xs font-black text-amber-300">
+                      <span>{section.label} ({section.description})</span>
+                      <span className="font-mono text-[11px]">{sectionPlayers.length} Players</span>
                     </div>
+                    {sectionPlayers.length === 0 ? (
+                      <div className="py-4 px-4 text-center text-[11px] text-muted-foreground">
+                        No candidates in {section.label}.
+                      </div>
+                    ) : (
+                      sectionPlayers.map((p) => {
+                        const isSpotlight = currentPlayer?.id === p.id;
+                        const assignedTeam = (teams || []).find((t) => t.id === p.teamId);
+                        const isSold = p.auctionStatus === 'sold';
+                        const isUnsold = p.auctionStatus === 'unsold';
 
-                    <div className="flex flex-wrap items-center gap-2">
-                      {isSpotlight ? (
-                        <Button size="sm" variant="secondary" disabled className="min-h-[44px] flex-1 text-xs font-bold">
-                          Active Podium
-                        </Button>
-                      ) : (
-                        <Button
-                          size="sm"
-                          onClick={() => onSpotlightPlayer(p)}
-                          className="min-h-[44px] flex-1 text-xs font-bold bg-amber-500 hover:bg-amber-600 text-slate-950 gap-1"
-                        >
-                          <Zap className="w-3.5 h-3.5" />
-                          Bring to Spotlight
-                        </Button>
-                      )}
-                      {(isSold || isUnsold) && (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => onRevertStatus(p.id)}
-                          className="min-h-[44px] px-3 text-xs"
-                        >
-                          Revert
-                        </Button>
-                      )}
-                      {onRemovePlayer && (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => {
-                            if (window.confirm(`Permanently remove candidate "${p.name}" from auction?`)) {
-                              onRemovePlayer(p.id);
-                            }
-                          }}
-                          className="min-h-[44px] min-w-[44px] p-0 text-destructive/80 hover:text-destructive hover:bg-destructive/10"
-                          title="Remove candidate from auction"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </Button>
-                      )}
-                    </div>
+                        return (
+                          <div
+                            key={p.id}
+                            className={`p-3.5 space-y-2.5 ${isSpotlight ? 'bg-amber-500/10' : ''}`}
+                          >
+                            <div className="flex items-start justify-between gap-2.5">
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <Avatar className="w-10 h-10 rounded-xl border border-white/10 shrink-0">
+                                  <AvatarImage src={p.photoUrl || undefined} alt={p.name} loading="lazy" className="object-cover" />
+                                  <AvatarFallback className="text-xs font-black bg-muted">
+                                    {(p.name || 'P').slice(0, 2).toUpperCase()}
+                                  </AvatarFallback>
+                                </Avatar>
+                                <div className="min-w-0">
+                                  <p className="font-bold text-sm text-foreground truncate flex items-center gap-1.5">
+                                    <span className="truncate">{p.name}</span>
+                                    {p.isMarquee && (
+                                      <Badge className="bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[9px] font-black px-1.5 py-0 shrink-0">
+                                        ⭐ MARQUEE
+                                      </Badge>
+                                    )}
+                                  </p>
+                                  <p className="text-[11px] text-muted-foreground capitalize truncate">
+                                    {p.age ? `Age ${p.age} • ` : ''}{formatAgeBracket(resolvePlayerAgeBracket(p))} • {formatPlayerRole(p.role)} • {formatMoney(p.basePrice)}
+                                  </p>
+                                  <p className="text-[10px] text-muted-foreground/90 truncate">
+                                    {getPlayerStatusLabel(p.playerStatus, p.experience)}
+                                    {formatPlayerExperience(p.experience) ? ` (${formatPlayerExperience(p.experience)})` : ''}
+                                    {p.previousTeam ? ` • Prev: ${p.previousTeam}` : ''}
+                                  </p>
+                                  {assignedTeam && (
+                                    <p className="text-[11px] font-semibold text-emerald-400 truncate mt-0.5">
+                                      {assignedTeam.name}
+                                    </p>
+                                  )}
+                                </div>
+                              </div>
+                              <div className="shrink-0">
+                                {isSpotlight ? (
+                                  <Badge className="bg-amber-500 text-slate-950 text-[10px] font-black gap-1">
+                                    ON HAMMER
+                                  </Badge>
+                                ) : isSold ? (
+                                  <Badge className="bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 text-[10px] font-bold">
+                                    SOLD {formatMoney(p.soldPrice || p.basePrice)}
+                                  </Badge>
+                                ) : isUnsold ? (
+                                  <Badge variant="destructive" className="text-[10px] font-bold">
+                                    UNSOLD
+                                  </Badge>
+                                ) : (
+                                  <Badge variant="outline" className="text-[10px] text-muted-foreground">
+                                    PENDING
+                                  </Badge>
+                                )}
+                              </div>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-2">
+                              {isSpotlight ? (
+                                <Button size="sm" variant="secondary" disabled className="min-h-[44px] flex-1 text-xs font-bold">
+                                  Active Podium
+                                </Button>
+                              ) : (
+                                <Button
+                                  size="sm"
+                                  onClick={() => onSpotlightPlayer(p)}
+                                  className="min-h-[44px] flex-1 text-xs font-bold bg-amber-500 hover:bg-amber-600 text-slate-950 gap-1"
+                                >
+                                  <Zap className="w-3.5 h-3.5" />
+                                  Bring to Spotlight
+                                </Button>
+                              )}
+                              {(isSold || isUnsold) && (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() => onRevertStatus(p.id)}
+                                  className="min-h-[44px] px-3 text-xs"
+                                >
+                                  Revert
+                                </Button>
+                              )}
+                              {onRemovePlayer && (
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  onClick={() => {
+                                    if (window.confirm(`Permanently remove candidate "${p.name}" from auction?`)) {
+                                      onRemovePlayer(p.id);
+                                    }
+                                  }}
+                                  className="min-h-[44px] min-w-[44px] p-0 text-destructive/80 hover:text-destructive hover:bg-destructive/10"
+                                  title="Remove candidate from auction"
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </Button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
                   </div>
                 );
               })
@@ -919,153 +996,187 @@ export function AdminAuctionDesk({
                 </tr>
               </thead>
               <tbody className="divide-y divide-white/5">
-                {filteredQueue.length === 0 ? (
+                {filteredQueue.length === 0 && selectedAgeBracket !== 'all' ? (
                   <tr>
                     <td colSpan={6} className="py-8 text-center text-muted-foreground">
-                      No candidates found matching the selected filters.
+                      No candidates found in {formatAgeBracket(selectedAgeBracket)}.
                     </td>
                   </tr>
                 ) : (
-                  filteredQueue.map((p) => {
-                    const isSpotlight = currentPlayer?.id === p.id;
-                    const assignedTeam = (teams || []).find((t) => t.id === p.teamId);
-                    const isSold = p.auctionStatus === 'sold';
-                    const isUnsold = p.auctionStatus === 'unsold';
-
-                    return (
-                      <tr
-                        key={p.id}
-                        className={`hover:bg-muted/30 transition-colors ${
-                          isSpotlight ? 'bg-amber-500/10 font-medium' : ''
-                        }`}
-                      >
-                        {/* Player name & avatar */}
-                        <td className="py-3 px-4">
-                          <div className="flex items-center gap-2.5">
-                            <Avatar className="w-8 h-8 rounded-lg border border-white/10">
-                              <AvatarImage src={p.photoUrl || undefined} alt={p.name} loading="lazy" className="object-cover" />
-                              <AvatarFallback className="text-[10px] font-black bg-muted">
-                                {(p.name || 'P').slice(0, 2).toUpperCase()}
-                              </AvatarFallback>
-                            </Avatar>
-                            <div>
-                              <span className="font-bold text-foreground flex items-center gap-1.5 text-xs">
-                                <span>{p.name}</span>
-                                {p.isMarquee && (
-                                  <Badge className="bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[9px] font-black px-1.5 py-0">
-                                    ⭐ MARQUEE
-                                  </Badge>
-                                )}
-                              </span>
-                              <span className="text-[10px] text-muted-foreground block">
-                                {getPlayerStatusLabel(p.playerStatus, p.experience)}
-                                {formatPlayerExperience(p.experience) ? ` • ${formatPlayerExperience(p.experience)}` : ''}
-                                {p.previousTeam ? ` • Prev: ${p.previousTeam}` : ''}
-                              </span>
-                            </div>
-                          </div>
-                        </td>
-
-                        {/* Role & Styles */}
-                        <td className="py-3 px-3">
-                          <div>
-                            <span className="font-semibold text-primary capitalize block">
-                              {formatPlayerRole(p.role)} • {formatAgeGroup(inferAgeGroup(p.tournamentId, p.gender, p.ageGroup))}
+                  queueSections.flatMap((section) => {
+                    const sectionPlayers = groupedQueue[section.id];
+                    const isUnfiltered = selectedStatus === 'all' && !searchQuery.trim() && selectedAgeGroup === 'all';
+                    if (sectionPlayers.length === 0 && !isUnfiltered && selectedAgeBracket === 'all') {
+                      return [];
+                    }
+                    const headerRow = (
+                      <tr key={`section-${section.id}`} className="bg-amber-500/10 border-y border-amber-500/25">
+                        <td colSpan={6} className="py-2 px-4">
+                          <div className="flex items-center justify-between">
+                            <span className="font-black text-xs text-amber-300">
+                              {section.label} <span className="text-muted-foreground font-semibold">• {section.description}</span>
                             </span>
-                            <span className="text-[10px] text-muted-foreground truncate block">
-                              {p.battingStyle || 'Right-hand bat'} • {p.bowlingStyle || 'None'}
+                            <span className="font-mono text-[11px] font-bold text-amber-200">
+                              {sectionPlayers.length} {sectionPlayers.length === 1 ? 'Player' : 'Players'}
                             </span>
                           </div>
-                        </td>
-
-                        {/* Base Price */}
-                        <td className="py-3 px-3 font-mono font-bold text-foreground">
-                          {formatMoney(p.basePrice)}
-                        </td>
-
-                        {/* Status Badge */}
-                        <td className="py-3 px-3">
-                          {isSpotlight ? (
-                            <Badge className="bg-amber-500 text-slate-950 text-[10px] font-black gap-1 animate-pulse">
-                              <Radio className="w-3 h-3" /> ON HAMMER
-                            </Badge>
-                          ) : isSold ? (
-                            <Badge className="bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 text-[10px] font-bold gap-1">
-                              <CheckCircle2 className="w-3 h-3" /> SOLD ({formatMoney(p.soldPrice || p.basePrice)})
-                            </Badge>
-                          ) : isUnsold ? (
-                            <Badge variant="destructive" className="text-[10px] font-bold gap-1">
-                              <XCircle className="w-3 h-3" /> UNSOLD
-                            </Badge>
-                          ) : (
-                            <Badge variant="outline" className="text-[10px] text-muted-foreground">
-                              PENDING
-                            </Badge>
-                          )}
-                        </td>
-
-                        {/* Allocated Team */}
-                        <td className="py-3 px-3">
-                          {assignedTeam ? (
-                            <div className="flex items-center gap-1.5">
-                              <span
-                                className="w-2.5 h-2.5 rounded-full shrink-0"
-                                style={{ backgroundColor: assignedTeam.primaryColor ? `hsl(${assignedTeam.primaryColor})` : '#f59e0b' }}
-                              />
-                              <span className="font-bold text-foreground text-xs">{assignedTeam.name}</span>
-                            </div>
-                          ) : (
-                            <span className="text-muted-foreground text-[11px]">—</span>
-                          )}
-                        </td>
-
-                        {/* Action Buttons */}
-                        <td className="py-3 px-4 text-right space-x-1.5">
-                          {isSpotlight ? (
-                            <Button size="sm" variant="secondary" disabled className="h-7 text-xs font-bold gap-1">
-                              Active Podium
-                            </Button>
-                          ) : (
-                            <Button
-                              size="sm"
-                              onClick={() => onSpotlightPlayer(p)}
-                              className="h-7 text-xs font-bold bg-amber-500 hover:bg-amber-600 text-slate-950 gap-1 shadow-xs"
-                            >
-                              <Zap className="w-3 h-3" />
-                              Bring to Spotlight
-                            </Button>
-                          )}
-
-                          {(isSold || isUnsold) && (
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              onClick={() => onRevertStatus(p.id)}
-                              className="h-7 text-xs text-muted-foreground hover:text-foreground"
-                              title="Reset player to Pending"
-                            >
-                              Revert
-                            </Button>
-                          )}
-
-                          {onRemovePlayer && (
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              onClick={() => {
-                                if (window.confirm(`Permanently remove candidate "${p.name}" from auction?`)) {
-                                  onRemovePlayer(p.id);
-                                }
-                              }}
-                              className="h-7 w-7 p-0 text-destructive/70 hover:text-destructive hover:bg-destructive/10"
-                              title="Remove candidate from auction"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </Button>
-                          )}
                         </td>
                       </tr>
                     );
+                    if (sectionPlayers.length === 0) {
+                      return [
+                        headerRow,
+                        <tr key={`empty-${section.id}`}>
+                          <td colSpan={6} className="py-4 text-center text-[11px] text-muted-foreground">
+                            No candidates listed in {section.label}.
+                          </td>
+                        </tr>,
+                      ];
+                    }
+                    return [
+                      headerRow,
+                      ...sectionPlayers.map((p) => {
+                        const isSpotlight = currentPlayer?.id === p.id;
+                        const assignedTeam = (teams || []).find((t) => t.id === p.teamId);
+                        const isSold = p.auctionStatus === 'sold';
+                        const isUnsold = p.auctionStatus === 'unsold';
+
+                        return (
+                          <tr
+                            key={p.id}
+                            className={`hover:bg-muted/30 transition-colors ${
+                              isSpotlight ? 'bg-amber-500/10 font-medium' : ''
+                            }`}
+                          >
+                            {/* Player name & avatar */}
+                            <td className="py-3 px-4">
+                              <div className="flex items-center gap-2.5">
+                                <Avatar className="w-8 h-8 rounded-lg border border-white/10">
+                                  <AvatarImage src={p.photoUrl || undefined} alt={p.name} loading="lazy" className="object-cover" />
+                                  <AvatarFallback className="text-[10px] font-black bg-muted">
+                                    {(p.name || 'P').slice(0, 2).toUpperCase()}
+                                  </AvatarFallback>
+                                </Avatar>
+                                <div>
+                                  <span className="font-bold text-foreground flex items-center gap-1.5 text-xs">
+                                    <span>{p.name}</span>
+                                    {p.isMarquee && (
+                                      <Badge className="bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[9px] font-black px-1.5 py-0">
+                                        ⭐ MARQUEE
+                                      </Badge>
+                                    )}
+                                  </span>
+                                  <span className="text-[10px] text-muted-foreground block">
+                                    {p.age ? `Age ${p.age} yrs • ` : ''}{getPlayerStatusLabel(p.playerStatus, p.experience)}
+                                    {formatPlayerExperience(p.experience) ? ` • ${formatPlayerExperience(p.experience)}` : ''}
+                                    {p.previousTeam ? ` • Prev: ${p.previousTeam}` : ''}
+                                  </span>
+                                </div>
+                              </div>
+                            </td>
+
+                            {/* Role & Styles */}
+                            <td className="py-3 px-3">
+                              <div>
+                                <span className="font-semibold text-primary capitalize block">
+                                  {formatPlayerRole(p.role)} • {formatAgeGroup(inferAgeGroup(p.tournamentId, p.gender, p.ageGroup))} • {formatAgeBracket(resolvePlayerAgeBracket(p))}
+                                </span>
+                                <span className="text-[10px] text-muted-foreground truncate block">
+                                  {p.battingStyle || 'Right-hand bat'} • {p.bowlingStyle || 'None'}
+                                </span>
+                              </div>
+                            </td>
+
+                            {/* Base Price */}
+                            <td className="py-3 px-3 font-mono font-bold text-foreground">
+                              {formatMoney(p.basePrice)}
+                            </td>
+
+                            {/* Status Badge */}
+                            <td className="py-3 px-3">
+                              {isSpotlight ? (
+                                <Badge className="bg-amber-500 text-slate-950 text-[10px] font-black gap-1 animate-pulse">
+                                  <Radio className="w-3 h-3" /> ON HAMMER
+                                </Badge>
+                              ) : isSold ? (
+                                <Badge className="bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 text-[10px] font-bold gap-1">
+                                  <CheckCircle2 className="w-3 h-3" /> SOLD ({formatMoney(p.soldPrice || p.basePrice)})
+                                </Badge>
+                              ) : isUnsold ? (
+                                <Badge variant="destructive" className="text-[10px] font-bold gap-1">
+                                  <XCircle className="w-3 h-3" /> UNSOLD
+                                </Badge>
+                              ) : (
+                                <Badge variant="outline" className="text-[10px] text-muted-foreground">
+                                  PENDING
+                                </Badge>
+                              )}
+                            </td>
+
+                            {/* Allocated Team */}
+                            <td className="py-3 px-3">
+                              {assignedTeam ? (
+                                <div className="flex items-center gap-1.5">
+                                  <span
+                                    className="w-2.5 h-2.5 rounded-full shrink-0"
+                                    style={{ backgroundColor: assignedTeam.primaryColor ? `hsl(${assignedTeam.primaryColor})` : '#f59e0b' }}
+                                  />
+                                  <span className="font-bold text-foreground text-xs">{assignedTeam.name}</span>
+                                </div>
+                              ) : (
+                                <span className="text-muted-foreground text-[11px]">—</span>
+                              )}
+                            </td>
+
+                            {/* Action Buttons */}
+                            <td className="py-3 px-4 text-right space-x-1.5">
+                              {isSpotlight ? (
+                                <Button size="sm" variant="secondary" disabled className="h-7 text-xs font-bold gap-1">
+                                  Active Podium
+                                </Button>
+                              ) : (
+                                <Button
+                                  size="sm"
+                                  onClick={() => onSpotlightPlayer(p)}
+                                  className="h-7 text-xs font-bold bg-amber-500 hover:bg-amber-600 text-slate-950 gap-1 shadow-xs"
+                                >
+                                  <Zap className="w-3 h-3" />
+                                  Bring to Spotlight
+                                </Button>
+                              )}
+
+                              {(isSold || isUnsold) && (
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  onClick={() => onRevertStatus(p.id)}
+                                  className="h-7 text-xs text-muted-foreground hover:text-foreground"
+                                  title="Reset player to Pending"
+                                >
+                                  Revert
+                                </Button>
+                              )}
+
+                              {onRemovePlayer && (
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  onClick={() => {
+                                    if (window.confirm(`Permanently remove candidate "${p.name}" from auction?`)) {
+                                      onRemovePlayer(p.id);
+                                    }
+                                  }}
+                                  className="h-7 w-7 p-0 text-destructive/70 hover:text-destructive hover:bg-destructive/10"
+                                  title="Remove candidate from auction"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </Button>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      }),
+                    ];
                   })
                 )}
               </tbody>

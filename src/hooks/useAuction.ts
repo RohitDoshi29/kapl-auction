@@ -15,6 +15,7 @@ import {
 } from 'firebase/firestore';
 import {
   AgeGroup,
+  AgeSectionFilter,
   AuctionState,
   BidHistoryEntry,
   DEFAULT_TEAM_INITIAL_PURSE,
@@ -25,9 +26,11 @@ import {
   Team,
 } from '@/lib/cricketTypes';
 import {
+  comparePlayersByAge,
   formatPlayerRole,
   inferAgeGroup,
   normalizeOptionalText,
+  resolvePlayerAgeBracket,
   resolveTeamOwnerEmails,
   stripUndefined,
 } from '@/lib/utils';
@@ -100,6 +103,7 @@ function mapFirestorePlayerDoc(p: any, fallbackTournamentId: string): PlayerReco
     jerseyNumber: p.jersey_number ?? p.jerseyNumber ?? null,
     mobileNumber: p.mobile_number ?? p.mobileNumber ?? null,
     gender,
+    age: p.age != null && Number.isFinite(Number(p.age)) && Number(p.age) > 0 ? Number(p.age) : null,
     ageGroup: inferAgeGroup(tId, gender, p.age_group || p.ageGroup),
     playerStatus: p.player_status || p.playerStatus || undefined,
     experience: p.experience || undefined,
@@ -275,6 +279,7 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
   const [isLoading, setIsLoading] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState<PlayerRole | 'all'>('all');
   const [selectedAgeGroup, setSelectedAgeGroup] = useState<AgeGroup | 'all'>('all');
+  const [selectedAgeBracket, setSelectedAgeBracket] = useState<AgeSectionFilter>('all');
   const [timeLeft, setTimeLeft] = useState<number>(0);
   const [salesHistory, setSalesHistory] = useState<AuctionSaleLog[]>(() =>
     readCachedTournamentSales(initialTournamentId),
@@ -341,6 +346,7 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
       setAuctionState(null);
       setSelectedCategory('all');
       setSelectedAgeGroup('all');
+      setSelectedAgeBracket('all');
       lastCelebratedSaleKeyRef.current = null;
       lastCelebratedTeamSaleKeyRef.current = null;
     }
@@ -353,9 +359,12 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
         const resolvedAg = inferAgeGroup(p.tournamentId || tournamentId, p.gender, p.ageGroup);
         if (resolvedAg !== selectedAgeGroup) return false;
       }
+      if (selectedAgeBracket !== 'all' && resolvePlayerAgeBracket(p) !== selectedAgeBracket) {
+        return false;
+      }
       return true;
     },
-    [selectedCategory, selectedAgeGroup, tournamentId],
+    [selectedCategory, selectedAgeGroup, selectedAgeBracket, tournamentId],
   );
 
   // Fetch initial data
@@ -1020,6 +1029,7 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
         setCurrentPlayer(resetCurrent);
         setSelectedCategory('all');
         setSelectedAgeGroup('all');
+        setSelectedAgeBracket('all');
         setSalesHistory([]);
         setAuctionState((prev) => ({
           ...(prev || createDefaultAuctionState(tournamentId)),
@@ -1064,6 +1074,7 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
         setCurrentPlayer(null);
         setSelectedCategory('all');
         setSelectedAgeGroup('all');
+        setSelectedAgeBracket('all');
         setSalesHistory([]);
         setAuctionState((prev) => ({
           ...(prev || createDefaultAuctionState(tournamentId)),
@@ -1792,6 +1803,28 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
     }
   };
 
+  // Switch active player-auction age section (9-13 / 13-18 / 18+ / All) and bring matching candidate to stage
+  const selectAgeBracketSection = (bracket: AgeSectionFilter) => {
+    setSelectedAgeBracket(bracket);
+    if (!isAdmin || bracket === 'all') return;
+    if (currentPlayer && resolvePlayerAgeBracket(currentPlayer) === bracket) return;
+
+    const matching = playerPool
+      .filter(
+        (p) =>
+          resolvePlayerAgeBracket(p) === bracket &&
+          (selectedCategory === 'all' || p.role === selectedCategory) &&
+          (selectedAgeGroup === 'all' ||
+            inferAgeGroup(p.tournamentId || tournamentId, p.gender, p.ageGroup) === selectedAgeGroup),
+      )
+      .sort(comparePlayersByAge);
+
+    const nextCandidate = matching.find((p) => p.auctionStatus === 'pending') || matching[0];
+    if (nextCandidate) {
+      spotlightPlayer(nextCandidate);
+    }
+  };
+
   // Lightweight live bid price + leading team sync for fast mic auctions (syncs to Hall TV without ledger spam)
   const syncLiveBid = useCallback(
     async (bidAmount: number, expectedPlayerId?: string, bidderTeamId?: string | null) => {
@@ -2050,6 +2083,7 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
           photo_url: targetPlayer.photoUrl || null,
           jersey_number: targetPlayer.jerseyNumber ?? null,
           gender: targetPlayer.gender || (dbTournamentId === 'kapl-3-womens' ? 'female' : 'male'),
+          age: targetPlayer.age ?? null,
           age_group: targetPlayer.ageGroup || inferAgeGroup(dbTournamentId, targetPlayer.gender),
           previous_team: targetPlayer.previousTeam ?? null,
           player_notes: targetPlayer.playerNotes ?? null,
@@ -2265,6 +2299,7 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
           photo_url: targetPlayer.photoUrl || null,
           jersey_number: targetPlayer.jerseyNumber ?? null,
           gender: targetPlayer.gender || (dbTournamentId === 'kapl-3-womens' ? 'female' : 'male'),
+          age: targetPlayer.age ?? null,
           age_group: targetPlayer.ageGroup || inferAgeGroup(dbTournamentId, targetPlayer.gender),
           previous_team: targetPlayer.previousTeam ?? null,
           player_notes: targetPlayer.playerNotes ?? null,
@@ -2614,6 +2649,7 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
     mobileNumber?: string | null;
     photoUrl?: string | null;
     gender?: 'male' | 'female';
+    age?: number | null;
     ageGroup?: AgeGroup;
     tournamentId?: string;
   }): Promise<{ success: boolean; player?: PlayerRecord; error?: string }> => {
@@ -2659,6 +2695,7 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
           mobileNumber: playerInput.mobileNumber || null,
           photoUrl: playerInput.photoUrl || null,
           gender: resolvedGender,
+          age: playerInput.age ?? null,
           ageGroup: resolvedAgeGroup,
           createdAt: now,
           updatedAt: now,
@@ -2682,6 +2719,7 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
               mobile_number: playerInput.mobileNumber || null,
               tournament_id: tId,
               gender: resolvedGender,
+              age: playerInput.age ?? null,
               age_group: resolvedAgeGroup,
               base_price: basePrice,
               auction_status: 'pending',
@@ -2713,6 +2751,7 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
         mobileNumber: playerInput.mobileNumber || null,
         photoUrl: playerInput.photoUrl || null,
         gender: masterGender,
+        age: playerInput.age ?? null,
         ageGroup: masterAgeGroup,
         createdAt: now,
         updatedAt: now,
@@ -3604,6 +3643,9 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
     setSelectedCategory,
     selectedAgeGroup,
     setSelectedAgeGroup,
+    selectedAgeBracket,
+    setSelectedAgeBracket,
+    selectAgeBracketSection,
     spotlightPlayer,
     nextPlayer,
     syncLiveBid,
@@ -3659,6 +3701,7 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
       setTeams(freshTeams);
       setCurrentPlayer(firstSpotlight);
       setSelectedCategory('all');
+      setSelectedAgeBracket('all');
       setSalesHistory([]);
       setAuctionState((prev) => ({
         id: prev?.id || tournamentId,
@@ -3790,6 +3833,7 @@ export function useAuction(initialTournamentId: string = 'kapl-3-mens') {
       setCurrentPlayer(null);
       setTeams(freshTeams);
       setSelectedCategory('all');
+      setSelectedAgeBracket('all');
       setSalesHistory([]);
 
       try {

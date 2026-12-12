@@ -1,6 +1,6 @@
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
-import type { PlayerRecord, Team } from "@/lib/cricketTypes";
+import type { AgeBracket, AgeSectionFilter, PlayerRecord, Team } from "@/lib/cricketTypes";
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
@@ -246,4 +246,75 @@ export function resolveTeamMarqueePlayer(
   }
 
   return null;
+}
+
+export const AGE_BRACKET_SECTIONS: ReadonlyArray<{
+  id: AgeBracket;
+  label: string;
+  shortLabel: string;
+  description: string;
+}> = [
+  { id: '9-13', label: 'Age 9–13', shortLabel: '9–13', description: 'Ages 9 to 13 yrs' },
+  { id: '13-18', label: 'Age 13–18', shortLabel: '13–18', description: 'Ages 14 to 18 yrs' },
+  { id: '18+', label: 'Age 18+', shortLabel: '18+', description: 'Above 18 yrs' },
+];
+
+/**
+ * Bucket a player into 9-13, 13-18, or 18+ using numeric age when present,
+ * falling back to Boys/Girls (9-13) vs Men's/Women's (18+) when age is absent.
+ */
+export function resolvePlayerAgeBracket(player: {
+  age?: number | null;
+  ageGroup?: string | null;
+  tournamentId?: string | null;
+  gender?: string | null;
+}): AgeBracket {
+  const numericAge = Number(player.age);
+  if (Number.isFinite(numericAge) && numericAge > 0) {
+    if (numericAge <= 13) return '9-13';
+    if (numericAge <= 18) return '13-18';
+    return '18+';
+  }
+  const ag = inferAgeGroup(player.tournamentId, player.gender, player.ageGroup);
+  if (ag === 'boys' || ag === 'girls') return '9-13';
+  return '18+';
+}
+
+export function formatAgeBracket(bracket: AgeSectionFilter): string {
+  if (bracket === 'all') return 'All Ages';
+  return AGE_BRACKET_SECTIONS.find((section) => section.id === bracket)?.label || bracket;
+}
+
+export function getAgeBracketStats(
+  players: ReadonlyArray<{
+    age?: number | null;
+    ageGroup?: string | null;
+    tournamentId?: string | null;
+    gender?: string | null;
+    auctionStatus?: string;
+  }>,
+): Record<AgeBracket, { total: number; sold: number; pending: number; unsold: number }> {
+  const stats: Record<AgeBracket, { total: number; sold: number; pending: number; unsold: number }> = {
+    '9-13': { total: 0, sold: 0, pending: 0, unsold: 0 },
+    '13-18': { total: 0, sold: 0, pending: 0, unsold: 0 },
+    '18+': { total: 0, sold: 0, pending: 0, unsold: 0 },
+  };
+  for (const player of players) {
+    const bracket = resolvePlayerAgeBracket(player);
+    stats[bracket].total += 1;
+    if (player.auctionStatus === 'sold') stats[bracket].sold += 1;
+    else if (player.auctionStatus === 'unsold') stats[bracket].unsold += 1;
+    else stats[bracket].pending += 1;
+  }
+  return stats;
+}
+
+export function comparePlayersByAge(
+  a: { age?: number | null; name?: string },
+  b: { age?: number | null; name?: string },
+): number {
+  const aAge = Number.isFinite(Number(a.age)) && Number(a.age) > 0 ? Number(a.age) : Number.MAX_SAFE_INTEGER;
+  const bAge = Number.isFinite(Number(b.age)) && Number(b.age) > 0 ? Number(b.age) : Number.MAX_SAFE_INTEGER;
+  if (aAge !== bAge) return aAge - bAge;
+  return String(a.name || '').localeCompare(String(b.name || ''));
 }

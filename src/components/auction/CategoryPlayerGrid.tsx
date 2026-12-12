@@ -1,7 +1,19 @@
 import { useState, useMemo } from 'react';
-import { AgeGroup, PlayerRecord, Team, PlayerRole } from '@/lib/cricketTypes';
-import { formatAgeGroup, formatPlayerExperience, formatPlayerRole, formatMoney, getPlayerStatusLabel, inferAgeGroup } from '@/lib/utils';
+import { AgeBracket, AgeGroup, AgeSectionFilter, PlayerRecord, Team, PlayerRole } from '@/lib/cricketTypes';
+import {
+  AGE_BRACKET_SECTIONS,
+  comparePlayersByAge,
+  formatAgeBracket,
+  formatAgeGroup,
+  formatPlayerExperience,
+  formatPlayerRole,
+  formatMoney,
+  getPlayerStatusLabel,
+  inferAgeGroup,
+  resolvePlayerAgeBracket,
+} from '@/lib/utils';
 import { AUCTION_CATEGORIES } from '@/hooks/useAuction';
+import { AgeSectionSelector } from '@/components/auction/AgeSectionSelector';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
@@ -24,10 +36,12 @@ interface CategoryPlayerGridProps {
   teams: Team[];
   selectedCategory: PlayerRole | 'all';
   selectedAgeGroup?: AgeGroup | 'all';
+  selectedAgeBracket?: AgeSectionFilter;
   selectedPlayerId?: string;
   isAdmin?: boolean;
   onSelectCategory: (role: PlayerRole | 'all') => void;
   onSelectAgeGroup?: (ageGroup: AgeGroup | 'all') => void;
+  onSelectAgeBracket?: (bracket: AgeSectionFilter) => void;
   onSelectPlayer?: (player: PlayerRecord) => void;
 }
 
@@ -36,53 +50,90 @@ export function CategoryPlayerGrid({
   teams = [],
   selectedCategory,
   selectedAgeGroup: propSelectedAgeGroup,
+  selectedAgeBracket: propSelectedAgeBracket,
   selectedPlayerId,
   isAdmin = false,
   onSelectCategory,
   onSelectAgeGroup,
+  onSelectAgeBracket,
   onSelectPlayer,
 }: CategoryPlayerGridProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'sold' | 'unsold'>('all');
   const [localAgeGroupFilter, setLocalAgeGroupFilter] = useState<AgeGroup | 'all'>('all');
+  const [localAgeBracketFilter, setLocalAgeBracketFilter] = useState<AgeSectionFilter>('all');
   const ageGroupFilter = propSelectedAgeGroup !== undefined ? propSelectedAgeGroup : localAgeGroupFilter;
   const setAgeGroupFilter = (ag: AgeGroup | 'all') => {
     setLocalAgeGroupFilter(ag);
     onSelectAgeGroup?.(ag);
   };
+  const ageBracketFilter =
+    propSelectedAgeBracket !== undefined ? propSelectedAgeBracket : localAgeBracketFilter;
+  const setAgeBracketFilter = (bracket: AgeSectionFilter) => {
+    setLocalAgeBracketFilter(bracket);
+    onSelectAgeBracket?.(bracket);
+  };
   const [previewPlayer, setPreviewPlayer] = useState<PlayerRecord | null>(null);
 
-  // Filter players by selected category, status, ageGroup, and search query
+  const roleScopedPlayers = useMemo(() => {
+    if (selectedCategory === 'all') return players || [];
+    return (players || []).filter((p) => p.role === selectedCategory);
+  }, [players, selectedCategory]);
+
+  // Filter players by selected category, status, age section, ageGroup, and search query, sorted age-wise
   const filteredPlayers = useMemo(() => {
-    return (players || []).filter((p) => {
-      // Category filter
-      if (selectedCategory !== 'all' && p.role !== selectedCategory) {
-        return false;
-      }
-      // Age group filter
-      if (ageGroupFilter !== 'all') {
-        const playerAgeGroup = inferAgeGroup(p.tournamentId, p.gender, p.ageGroup);
-        if (playerAgeGroup !== ageGroupFilter) return false;
-      }
-      // Status filter
-      if (statusFilter !== 'all' && p.auctionStatus !== statusFilter) {
-        return false;
-      }
-      // Search query
-      if (searchQuery.trim()) {
-        const query = searchQuery.toLowerCase().trim();
-        const matchesName = (p.name || '').toLowerCase().includes(query);
-        const matchesJersey = p.jerseyNumber?.toString().includes(query);
-        const matchesRole = (p.role || '').toLowerCase().includes(query);
-        const assignedTeam = (teams || []).find((t) => t.id === p.teamId);
-        const matchesTeam = (assignedTeam?.name || '').toLowerCase().includes(query);
-        if (!matchesName && !matchesJersey && !matchesRole && !matchesTeam) {
+    return (players || [])
+      .filter((p) => {
+        // Category filter
+        if (selectedCategory !== 'all' && p.role !== selectedCategory) {
           return false;
         }
-      }
-      return true;
-    });
-  }, [players, selectedCategory, ageGroupFilter, statusFilter, searchQuery, teams]);
+        // Age section (9-13 / 13-18 / 18+) filter
+        if (ageBracketFilter !== 'all' && resolvePlayerAgeBracket(p) !== ageBracketFilter) {
+          return false;
+        }
+        // Age group filter
+        if (ageGroupFilter !== 'all') {
+          const playerAgeGroup = inferAgeGroup(p.tournamentId, p.gender, p.ageGroup);
+          if (playerAgeGroup !== ageGroupFilter) return false;
+        }
+        // Status filter
+        if (statusFilter !== 'all' && p.auctionStatus !== statusFilter) {
+          return false;
+        }
+        // Search query
+        if (searchQuery.trim()) {
+          const query = searchQuery.toLowerCase().trim();
+          const matchesName = (p.name || '').toLowerCase().includes(query);
+          const matchesJersey = p.jerseyNumber?.toString().includes(query);
+          const matchesRole = (p.role || '').toLowerCase().includes(query);
+          const assignedTeam = (teams || []).find((t) => t.id === p.teamId);
+          const matchesTeam = (assignedTeam?.name || '').toLowerCase().includes(query);
+          if (!matchesName && !matchesJersey && !matchesRole && !matchesTeam) {
+            return false;
+          }
+        }
+        return true;
+      })
+      .sort(comparePlayersByAge);
+  }, [players, selectedCategory, ageBracketFilter, ageGroupFilter, statusFilter, searchQuery, teams]);
+
+  const groupedBySection = useMemo(() => {
+    const groups: Record<AgeBracket, PlayerRecord[]> = {
+      '9-13': [],
+      '13-18': [],
+      '18+': [],
+    };
+    for (const player of filteredPlayers) {
+      groups[resolvePlayerAgeBracket(player)].push(player);
+    }
+    return groups;
+  }, [filteredPlayers]);
+
+  const sectionsToDisplay =
+    ageBracketFilter === 'all'
+      ? AGE_BRACKET_SECTIONS
+      : AGE_BRACKET_SECTIONS.filter((section) => section.id === ageBracketFilter);
 
   const activeCategoryInfo = (AUCTION_CATEGORIES || []).find((c) => c.id === selectedCategory) || AUCTION_CATEGORIES[0];
 
@@ -190,125 +241,174 @@ export function CategoryPlayerGrid({
             </div>
           </div>
 
-          {/* Age Group Filter Pills */}
-          <div className="flex flex-wrap items-center gap-1.5 pt-1">
-            <span className="text-[11px] font-bold text-muted-foreground mr-1">Group:</span>
-            {(['all', 'mens', 'womens', 'boys', 'girls'] as const).map((ag) => (
-              <button
-                key={ag}
-                type="button"
-                onClick={() => setAgeGroupFilter(ag)}
-                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all touch-manipulation ${
-                  ageGroupFilter === ag
-                    ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-                    : 'bg-white/[0.03] text-muted-foreground hover:text-foreground border border-transparent'
-                }`}
-              >
-                {ag === 'all' ? 'All Groups' : formatAgeGroup(ag)}
-              </button>
-            ))}
+          {/* Age Section (9-13, 13-18, 18+) & Group Filter Pills */}
+          <div className="space-y-2 pt-1">
+            <AgeSectionSelector
+              players={roleScopedPlayers}
+              selectedBracket={ageBracketFilter}
+              onSelectBracket={setAgeBracketFilter}
+              showSoldProgress
+            />
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-bold text-muted-foreground mr-1">Group:</span>
+              {(['all', 'mens', 'womens', 'boys', 'girls'] as const).map((ag) => (
+                <button
+                  key={ag}
+                  type="button"
+                  onClick={() => setAgeGroupFilter(ag)}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all touch-manipulation ${
+                    ageGroupFilter === ag
+                      ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                      : 'bg-white/[0.03] text-muted-foreground hover:text-foreground border border-transparent'
+                  }`}
+                >
+                  {ag === 'all' ? 'All Groups' : formatAgeGroup(ag)}
+                </button>
+              ))}
+            </div>
           </div>
         </CardHeader>
 
-        <CardContent className="p-4 md:p-5">
-          {filteredPlayers.length === 0 ? (
+        <CardContent className="p-4 md:p-5 space-y-6">
+          {filteredPlayers.length === 0 && ageBracketFilter !== 'all' ? (
             <div className="py-12 text-center text-muted-foreground text-xs space-y-2">
               <div className="w-12 h-12 mx-auto rounded-full bg-white/[0.04] flex items-center justify-center">
                 <User className="w-6 h-6 opacity-40" />
               </div>
-              <p className="font-semibold text-sm text-foreground">No players match the current criteria.</p>
-              <p className="text-xs text-muted-foreground">Try clearing your search query or switching status filters.</p>
+              <p className="font-semibold text-sm text-foreground">No players in {formatAgeBracket(ageBracketFilter)} match the current filters.</p>
+              <p className="text-xs text-muted-foreground">Try switching age sections, status filters, or clearing search.</p>
             </div>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
-              {filteredPlayers.map((player) => {
-                const isSelected = player.id === selectedPlayerId;
-                const assignedTeam = (teams || []).find((t) => t.id === player.teamId);
-                const isSold = player.auctionStatus === 'sold';
-                const isUnsold = player.auctionStatus === 'unsold';
+            sectionsToDisplay.map((section) => {
+              const sectionPlayers = groupedBySection[section.id];
+              const sectionSoldCount = sectionPlayers.filter((p) => p.auctionStatus === 'sold').length;
+              const isUnfiltered = statusFilter === 'all' && !searchQuery.trim() && ageGroupFilter === 'all';
+              if (sectionPlayers.length === 0 && !isUnfiltered && ageBracketFilter === 'all') {
+                return null;
+              }
 
-                return (
-                  <div
-                    key={player.id}
-                    onClick={() => handlePlayerCardClick(player)}
-                    title={isAdmin ? 'Click to spotlight candidate on live stage' : 'Click to view player profile'}
-                    className={`cursor-pointer p-3 rounded-2xl border flex items-center justify-between gap-3 transition-all duration-200 ${
-                      isSelected
-                        ? 'border-amber-400 bg-amber-500/15 ring-2 ring-amber-400/50 shadow-lg shadow-amber-500/15 scale-[1.01]'
-                        : isSold
-                        ? 'border-emerald-500/30 bg-emerald-500/5 hover:border-emerald-500/50'
-                        : isUnsold
-                        ? 'border-destructive/30 bg-destructive/5 opacity-80 hover:opacity-100'
-                        : 'border-white/[0.08] bg-white/[0.02] hover:border-amber-400/50 hover:bg-white/[0.06]'
-                    }`}
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <Avatar className="w-11 h-11 border border-white/10 shrink-0 shadow-xs">
-                        <AvatarImage src={player.photoUrl || undefined} alt={player.name} loading="lazy" className="object-cover" />
-                        <AvatarFallback className="bg-amber-500/10 text-amber-400 text-xs font-black">
-                          {(player.name || 'P').slice(0, 2).toUpperCase()}
-                        </AvatarFallback>
-                      </Avatar>
-
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <span className="font-bold text-sm text-foreground truncate">
-                            {player.name}
-                          </span>
-                          {player.isMarquee && (
-                            <Badge className="bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[9px] font-black px-1.5 py-0">
-                              ⭐ MARQUEE
-                            </Badge>
-                          )}
-                          {player.jerseyNumber && (
-                            <span className="text-[10px] text-muted-foreground font-mono">
-                              #{player.jerseyNumber}
-                            </span>
-                          )}
-                        </div>
-
-                        <span className="text-[11px] text-muted-foreground block truncate capitalize">
-                          {formatPlayerRole(player.role)} • {formatAgeGroup(inferAgeGroup(player.tournamentId, player.gender, player.ageGroup))} • Base: {formatMoney(player.basePrice)}
-                        </span>
-
-                        <span className="text-[10px] text-muted-foreground/90 block truncate">
-                          {getPlayerStatusLabel(player.playerStatus, player.experience)}
-                          {formatPlayerExperience(player.experience) ? ` (${formatPlayerExperience(player.experience)})` : ''}
-                          {player.previousTeam ? ` • Prev: ${player.previousTeam}` : ''}
-                        </span>
-
-                        {isSold && assignedTeam && (
-                          <span className="text-[11px] text-emerald-400 font-bold block truncate">
-                            ✓ {assignedTeam.name} ({formatMoney(player.soldPrice || player.basePrice)})
-                          </span>
-                        )}
-                        {isUnsold && (
-                          <span className="text-[11px] text-destructive font-semibold block">
-                            ✗ Unsold
-                          </span>
-                        )}
-                      </div>
+              return (
+                <section key={section.id} className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 rounded-2xl bg-white/[0.04] border border-white/10">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Badge className="bg-amber-500 text-slate-950 text-[11px] font-black px-2.5 py-0.5 shrink-0">
+                        {section.label}
+                      </Badge>
+                      <span className="text-xs font-bold text-muted-foreground truncate">
+                        {section.description}
+                      </span>
                     </div>
-
-                    <div className="shrink-0 flex items-center gap-1">
-                      {isSold ? (
-                        <CheckCircle2 className="w-5 h-5 text-emerald-400" />
-                      ) : isUnsold ? (
-                        <XCircle className="w-5 h-5 text-destructive" />
-                      ) : isSelected ? (
-                        <Badge className="bg-amber-500 text-slate-950 text-[10px] font-black tracking-wider animate-pulse">
-                          LIVE
-                        </Badge>
-                      ) : (
-                        <Badge variant="outline" className="text-[10px] text-muted-foreground border-white/15">
-                          PENDING
+                    <div className="flex items-center gap-2 text-[11px] font-mono">
+                      <Badge variant="outline" className="border-white/15 text-foreground font-bold">
+                        {sectionPlayers.length} {sectionPlayers.length === 1 ? 'Player' : 'Players'}
+                      </Badge>
+                      {sectionPlayers.length > 0 && (
+                        <Badge variant="outline" className="border-emerald-500/35 text-emerald-300 bg-emerald-500/10 font-bold">
+                          {sectionSoldCount}/{sectionPlayers.length} Sold
                         </Badge>
                       )}
                     </div>
                   </div>
-                );
-              })}
-            </div>
+
+                  {sectionPlayers.length === 0 ? (
+                    <div className="py-5 px-4 rounded-2xl border border-dashed border-white/10 text-center text-xs text-muted-foreground">
+                      No players listed in {section.label} for this filter.
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+                      {sectionPlayers.map((player) => {
+                        const isSelected = player.id === selectedPlayerId;
+                        const assignedTeam = (teams || []).find((t) => t.id === player.teamId);
+                        const isSold = player.auctionStatus === 'sold';
+                        const isUnsold = player.auctionStatus === 'unsold';
+
+                        return (
+                          <div
+                            key={player.id}
+                            onClick={() => handlePlayerCardClick(player)}
+                            title={isAdmin ? 'Click to spotlight candidate on live stage' : 'Click to view player profile'}
+                            className={`cursor-pointer p-3 rounded-2xl border flex items-center justify-between gap-3 transition-all duration-200 ${
+                              isSelected
+                                ? 'border-amber-400 bg-amber-500/15 ring-2 ring-amber-400/50 shadow-lg shadow-amber-500/15 scale-[1.01]'
+                                : isSold
+                                ? 'border-emerald-500/30 bg-emerald-500/5 hover:border-emerald-500/50'
+                                : isUnsold
+                                ? 'border-destructive/30 bg-destructive/5 opacity-80 hover:opacity-100'
+                                : 'border-white/[0.08] bg-white/[0.02] hover:border-amber-400/50 hover:bg-white/[0.06]'
+                            }`}
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              <Avatar className="w-11 h-11 border border-white/10 shrink-0 shadow-xs">
+                                <AvatarImage src={player.photoUrl || undefined} alt={player.name} loading="lazy" className="object-cover" />
+                                <AvatarFallback className="bg-amber-500/10 text-amber-400 text-xs font-black">
+                                  {(player.name || 'P').slice(0, 2).toUpperCase()}
+                                </AvatarFallback>
+                              </Avatar>
+
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="font-bold text-sm text-foreground truncate">
+                                    {player.name}
+                                  </span>
+                                  {player.isMarquee && (
+                                    <Badge className="bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[9px] font-black px-1.5 py-0">
+                                      ⭐ MARQUEE
+                                    </Badge>
+                                  )}
+                                  {player.jerseyNumber && (
+                                    <span className="text-[10px] text-muted-foreground font-mono">
+                                      #{player.jerseyNumber}
+                                    </span>
+                                  )}
+                                </div>
+
+                                <span className="text-[11px] text-muted-foreground block truncate capitalize">
+                                  {player.age ? `Age ${player.age} • ` : ''}
+                                  {formatPlayerRole(player.role)} • {formatAgeGroup(inferAgeGroup(player.tournamentId, player.gender, player.ageGroup))} • {formatMoney(player.basePrice)}
+                                </span>
+
+                                <span className="text-[10px] text-muted-foreground/90 block truncate">
+                                  {getPlayerStatusLabel(player.playerStatus, player.experience)}
+                                  {formatPlayerExperience(player.experience) ? ` (${formatPlayerExperience(player.experience)})` : ''}
+                                  {player.previousTeam ? ` • Prev: ${player.previousTeam}` : ''}
+                                </span>
+
+                                {isSold && assignedTeam && (
+                                  <span className="text-[11px] text-emerald-400 font-bold block truncate">
+                                    ✓ {assignedTeam.name} ({formatMoney(player.soldPrice || player.basePrice)})
+                                  </span>
+                                )}
+                                {isUnsold && (
+                                  <span className="text-[11px] text-destructive font-semibold block">
+                                    ✗ Unsold
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+
+                            <div className="shrink-0 flex items-center gap-1">
+                              {isSold ? (
+                                <CheckCircle2 className="w-5 h-5 text-emerald-400" />
+                              ) : isUnsold ? (
+                                <XCircle className="w-5 h-5 text-destructive" />
+                              ) : isSelected ? (
+                                <Badge className="bg-amber-500 text-slate-950 text-[10px] font-black tracking-wider animate-pulse">
+                                  LIVE
+                                </Badge>
+                              ) : (
+                                <Badge variant="outline" className="text-[10px] text-muted-foreground border-white/15">
+                                  PENDING
+                                </Badge>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </section>
+              );
+            })
           )}
         </CardContent>
       </Card>
@@ -345,7 +445,7 @@ export function CategoryPlayerGrid({
                   )}
                 </DialogTitle>
                 <DialogDescription className="text-xs text-amber-400 font-bold capitalize mt-0.5">
-                  {formatPlayerRole(previewPlayer?.role || 'all_rounder')} • {formatAgeGroup(inferAgeGroup(previewPlayer?.tournamentId, previewPlayer?.gender, previewPlayer?.ageGroup))}
+                  {formatPlayerRole(previewPlayer?.role || 'all_rounder')} • {previewPlayer?.age ? `Age ${previewPlayer.age} yrs • ` : ''}{previewPlayer ? formatAgeBracket(resolvePlayerAgeBracket(previewPlayer)) : ''} • {formatAgeGroup(inferAgeGroup(previewPlayer?.tournamentId, previewPlayer?.gender, previewPlayer?.ageGroup))}
                 </DialogDescription>
               </div>
             </div>

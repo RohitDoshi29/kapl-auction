@@ -48,6 +48,9 @@ export default function Auction() {
     setSelectedCategory,
     selectedAgeGroup,
     setSelectedAgeGroup,
+    selectedAgeBracket,
+    setSelectedAgeBracket,
+    selectAgeBracketSection,
     spotlightPlayer,
     nextPlayer,
     syncLiveBid,
@@ -512,6 +515,8 @@ export default function Auction() {
                   tournamentId={activeTournamentId}
                   selectedCategory={selectedCategory}
                   selectedAgeGroup={selectedAgeGroup}
+                  selectedAgeBracket={selectedAgeBracket}
+                  onSelectAgeBracket={isAdmin ? selectAgeBracketSection : setSelectedAgeBracket}
                   onAddPlayer={isAdmin ? addPlayerToAuction : undefined}
                   onResetAuction={isAdmin ? handleResetAuctionData : undefined}
                   onNext={isAdmin ? () => nextPlayer('next') : undefined}
@@ -542,10 +547,12 @@ export default function Auction() {
                     teams={teams}
                     selectedCategory={selectedCategory}
                     selectedAgeGroup={selectedAgeGroup}
+                    selectedAgeBracket={selectedAgeBracket}
                     selectedPlayerId={currentPlayer?.id}
                     isAdmin={isAdmin}
                     onSelectCategory={setSelectedCategory}
                     onSelectAgeGroup={setSelectedAgeGroup}
+                    onSelectAgeBracket={isAdmin ? selectAgeBracketSection : setSelectedAgeBracket}
                     onSelectPlayer={isAdmin ? (p) => spotlightPlayer(p) : undefined}
                   />
                 </div>
@@ -560,10 +567,12 @@ export default function Auction() {
               teams={teams}
               selectedCategory={selectedCategory}
               selectedAgeGroup={selectedAgeGroup}
+              selectedAgeBracket={selectedAgeBracket}
               selectedPlayerId={currentPlayer?.id}
               isAdmin={isAdmin}
               onSelectCategory={setSelectedCategory}
               onSelectAgeGroup={setSelectedAgeGroup}
+              onSelectAgeBracket={isAdmin ? selectAgeBracketSection : setSelectedAgeBracket}
               onSelectPlayer={isAdmin ? (p) => {
                 spotlightPlayer(p);
                 setActiveTab('spotlight');
@@ -589,6 +598,8 @@ export default function Auction() {
                 tournamentId={activeTournamentId}
                 selectedAgeGroup={selectedAgeGroup}
                 onSelectAgeGroup={setSelectedAgeGroup}
+                selectedAgeBracket={selectedAgeBracket}
+                onSelectAgeBracket={isAdmin ? selectAgeBracketSection : setSelectedAgeBracket}
                 onAddPlayer={addPlayerToAuction}
                 onSpotlightPlayer={spotlightPlayer}
                 onSyncLiveBid={syncLiveBid}
@@ -623,6 +634,7 @@ export default function Auction() {
         tournamentId={activeTournamentId}
         selectedCategory={selectedCategory}
         selectedAgeGroup={selectedAgeGroup}
+        selectedAgeBracket={selectedAgeBracket}
         currentBid={resolvedTvPlayerBid}
         auctionStatus={
           !auctionState?.currentPlayerId || auctionState.currentPlayerId === currentPlayer?.id

@@ -46,6 +46,7 @@ interface AddPlayerModalProps {
     mobileNumber?: string | null;
     photoUrl?: string | null;
     gender?: 'male' | 'female';
+    age?: number | null;
     ageGroup?: AgeGroup;
     tournamentId?: string;
   }) => Promise<{ success: boolean; player?: PlayerRecord; error?: string }>;
@@ -75,6 +76,7 @@ export function AddPlayerModal({
   const defaultGender = tournamentId === 'kapl-3-womens' ? 'female' : 'male';
   const defaultAgeGroup = inferAgeGroup(tournamentId, defaultGender);
   const [gender, setGender] = useState<'male' | 'female'>(defaultGender);
+  const [age, setAge] = useState('');
   const [ageGroup, setAgeGroup] = useState<AgeGroup>(defaultAgeGroup);
   const [targetTourn, setTargetTourn] = useState<string>(tournamentId || 'kapl-3-mens');
   const [photoUrl, setPhotoUrl] = useState('');
@@ -98,6 +100,7 @@ export function AddPlayerModal({
     setJerseyNumber('');
     setMobileNumber('');
     setGender(nextGender);
+    setAge('');
     setAgeGroup(inferAgeGroup(tournamentId, nextGender));
     setTargetTourn(tournamentId || 'kapl-3-mens');
     setPhotoUrl('');
@@ -118,6 +121,7 @@ export function AddPlayerModal({
 
     const cleanName = name.trim();
     const jerseyNum = jerseyNumber.trim() ? parseInt(jerseyNumber.trim(), 10) : null;
+    const parsedAge = age.trim() ? parseInt(age.trim(), 10) : null;
 
     const payload = {
       name: cleanName,
@@ -128,6 +132,7 @@ export function AddPlayerModal({
       jerseyNumber: jerseyNum,
       mobileNumber: mobileNumber.trim() || null,
       gender,
+      age: Number.isFinite(parsedAge) ? parsedAge : null,
       ageGroup,
       tournamentId: targetTourn,
       photoUrl: photoUrl.trim() || null,
@@ -183,6 +188,7 @@ export function AddPlayerModal({
                 mobile_number: validation.data.mobileNumber || null,
                 tournament_id: tId,
                 gender,
+                age: validation.data.age ?? null,
                 age_group: resolvedAgeGroup,
                 base_price: Number(basePrice) || 100,
                 auction_status: 'pending',
@@ -206,6 +212,7 @@ export function AddPlayerModal({
             jerseyNumber: jerseyNum,
             mobileNumber: validation.data.mobileNumber || null,
             gender,
+            age: validation.data.age ?? null,
             ageGroup,
             photoUrl: validation.data.photoUrl || null,
             createdAt: now,
@@ -352,20 +359,38 @@ export function AddPlayerModal({
             </div>
           </div>
 
-          {/* Age Group Category */}
-          <div className="space-y-1.5">
-            <Label className="text-xs font-bold text-foreground">Category / Age Group</Label>
-            <Select value={ageGroup} onValueChange={(val) => setAgeGroup(val as AgeGroup)}>
-              <SelectTrigger className="h-10 text-xs sm:text-sm bg-white/[0.04] border-white/10 rounded-xl">
-                <SelectValue placeholder="Select Age Group" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="mens">🏏 Men&apos;s</SelectItem>
-                <SelectItem value="womens">🏏 Women&apos;s</SelectItem>
-                <SelectItem value="boys">⚡ Boys (Junior)</SelectItem>
-                <SelectItem value="girls">✨ Girls (Junior)</SelectItem>
-              </SelectContent>
-            </Select>
+          {/* Age & Category / Age Group */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="space-y-1.5">
+              <Label htmlFor="player-age" className="text-xs font-bold text-foreground">
+                Age (yrs — maps to 9–13 / 13–18 / 18+)
+              </Label>
+              <Input
+                id="player-age"
+                type="number"
+                min="5"
+                max="95"
+                placeholder="e.g. 12, 16, 28 (optional)"
+                value={age}
+                onChange={(e) => setAge(e.target.value)}
+                className="h-10 text-xs sm:text-sm bg-white/[0.04] border-white/10 rounded-xl font-mono"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <Label className="text-xs font-bold text-foreground">Category / Age Group</Label>
+              <Select value={ageGroup} onValueChange={(val) => setAgeGroup(val as AgeGroup)}>
+                <SelectTrigger className="h-10 text-xs sm:text-sm bg-white/[0.04] border-white/10 rounded-xl">
+                  <SelectValue placeholder="Select Age Group" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="mens">🏏 Men&apos;s</SelectItem>
+                  <SelectItem value="womens">🏏 Women&apos;s</SelectItem>
+                  <SelectItem value="boys">⚡ Boys (Junior)</SelectItem>
+                  <SelectItem value="girls">✨ Girls (Junior)</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
           </div>
 
           {/* Batting & Bowling Styles */}
